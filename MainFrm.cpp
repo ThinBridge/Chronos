@@ -277,7 +277,7 @@ BOOL CMainFrame::CheckRecovery()
 										theApp.WriteDebugTraceDateTime(logmsg, DEBUG_LOG_TYPE_CL);
 									}
 
-									CStdioFile in;
+									CChronosStdioFile in;
 									if (in.Open(strChkFile, CFile::modeRead | CFile::shareDenyNone))
 									{
 										CString strTemp;
@@ -384,7 +384,7 @@ void CMainFrame::RestoreWnd(LPCTSTR lpFile)
 	try
 	{
 		_wsetlocale(LC_ALL, _T("jpn"));
-		CStdioFile in;
+		CChronosStdioFile in;
 		if (in.Open(lpFile, CFile::modeRead | CFile::shareDenyNone))
 		{
 			CString strTemp;
@@ -2685,7 +2685,7 @@ void CMainFrame::SaveWindowList(LPCTSTR strPath, BOOL bAppendMode /*=FALSE*/)
 		}
 
 		_wsetlocale(LC_ALL, _T("jpn"));
-		CStdioFile out;
+		CChronosStdioFile out;
 		UINT uiFlg = CFile::modeWrite | CFile::modeCreate | CFile::shareDenyNone;
 		if (bAppendMode)
 			uiFlg |= CFile::modeNoTruncate;

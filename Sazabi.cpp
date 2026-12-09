@@ -2251,7 +2251,7 @@ void CSazabi::WriteDebugTraceDateTime(LPCTSTR msg, int iLogType)
 			    time.wMilliseconds, sDEBUG_LOG_TYPE[iLogType], msg);
 
 	_wsetlocale(LC_ALL, _T("jpn"));
-	CStdioFile stdFile;
+	CChronosStdioFile stdFile;
 	OutputDebugString(strWriteLine);
 	BOOL bFileWriteFlg = FALSE;
 	switch (m_AppSettings.GetAdvancedLogLevel())

@@ -18,6 +18,95 @@
 #include <pathcch.h>
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "Pathcch.lib")
+#include <share.h>
+#include <io.h>
+
+// CStdioFile::Open()を使わずにファイルを開くCStdioFile。
+//
+// MFCのCFile::Open()は、パスを正規化する際（_AfxFullPath2）にドライブのルートに対して
+// GetVolumeInformation()を呼び出し、これが失敗するとファイルを開かずにFALSEを返す。
+// AppContainer内ではドライブのルートを開く権限がないためGetVolumeInformation()が
+// ERROR_ACCESS_DENIEDで失敗し、アクセス可能なファイルであっても開けない。
+// そのため、CRTの_wfsopen()でファイルを開き、そのストリームをCStdioFileに渡す。
+// CStdioFile::Open()と同じくテキストモードで開くので、ReadString()/WriteString()の動作は変わらない。
+class CChronosStdioFile : public CStdioFile
+{
+public:
+	BOOL Open(LPCTSTR lpszFileName, UINT nOpenFlags, CFileException* pError = NULL) override
+	{
+		ASSERT(m_pStream == NULL);
+		if (lpszFileName == NULL)
+			return FALSE;
+
+		// CFile::Open()と同じ動作になるようにモードを決める。
+		//   modeCreate              : CREATE_ALWAYS（無ければ作成、有れば空にする）
+		//   modeCreate|modeNoTruncate: OPEN_ALWAYS  （無ければ作成、有ればそのまま）
+		//   modeCreateなし          : OPEN_EXISTING（無ければ失敗）
+		// いずれも読み書き位置はファイルの先頭になる。
+		const UINT access = nOpenFlags & (modeRead | modeWrite | modeReadWrite);
+		if (access != modeRead && access != modeWrite && access != modeReadWrite)
+			return FALSE;
+		const BOOL bCreate = (nOpenFlags & modeCreate) != 0;
+		const BOOL bNoTruncate = (nOpenFlags & modeNoTruncate) != 0;
+
+		CString strMode;
+		BOOL bCreateIfMissing = FALSE;
+		if (access == modeRead)
+		{
+			strMode = _T("r");
+		}
+		else if (bCreate && !bNoTruncate)
+		{
+			strMode = (access == modeWrite) ? _T("w") : _T("w+");
+		}
+		else
+		{
+			// 既存のファイルを切り詰めずに開く。書き込み専用でも"a"は使わない（"a"は常に末尾に書き込むため）。
+			strMode = _T("r+");
+			bCreateIfMissing = bCreate;
+		}
+		const LPCTSTR lpszType = (nOpenFlags & typeBinary) ? _T("b") : _T("t");
+
+		int shareFlag = _SH_DENYRW;
+		switch (nOpenFlags & 0x70)
+		{
+		case shareDenyNone:
+			shareFlag = _SH_DENYNO;
+			break;
+		case shareDenyRead:
+			shareFlag = _SH_DENYRD;
+			break;
+		case shareDenyWrite:
+			shareFlag = _SH_DENYWR;
+			break;
+		default:
+			shareFlag = _SH_DENYRW;
+			break;
+		}
+
+		FILE* pStream = _wfsopen(lpszFileName, strMode + lpszType, shareFlag);
+		if (pStream == NULL && bCreateIfMissing && errno == ENOENT)
+		{
+			pStream = _wfsopen(lpszFileName, CString(_T("w+")) + lpszType, shareFlag);
+		}
+		if (pStream == NULL)
+		{
+			if (pError != NULL)
+			{
+				pError->m_lOsError = _doserrno;
+				pError->m_cause = CFileException::OsErrorToException(_doserrno);
+				pError->m_strFileName = lpszFileName;
+			}
+			return FALSE;
+		}
+		m_pStream = pStream;
+		m_hFile = (HANDLE)_get_osfhandle(_fileno(pStream));
+		m_bCloseOnDelete = TRUE;
+		m_strFileName = lpszFileName;
+		return TRUE;
+	}
+};
+
 class CProcessingTimeMon
 {
 public:
@@ -1414,7 +1503,7 @@ public:
 		CString strWriteData;
 		strWriteData = ExportTxt();
 		_wsetlocale(LC_ALL, _T("jpn"));
-		CStdioFile out;
+		CChronosStdioFile out;
 		if (out.Open(pstrFilePath, CFile::modeCreate | CFile::modeWrite | CFile::shareDenyNone))
 		{
 			out.WriteString(strWriteData);
@@ -1430,7 +1519,7 @@ public:
 
 		//Clearはしない。初期値をベースにファイルの内容で上書きする。
 		_wsetlocale(LC_ALL, _T("jpn"));
-		CStdioFile in;
+		CChronosStdioFile in;
 		CString strTemp;
 		if (!in.Open(pstrFilePath, CFile::modeRead | CFile::shareDenyWrite))
 			return FALSE;
@@ -2741,9 +2830,9 @@ public:
 		if (lPath == NULL) return;
 		this->Clear();
 		_wsetlocale(LC_ALL, _T("jpn"));
-		CFile file;
+		CChronosStdioFile file;
 		CString strText;
-		if (file.Open(lPath, CFile::modeRead | CFile::shareDenyNone))
+		if (file.Open(lPath, CFile::modeRead | CFile::shareDenyNone | CFile::typeBinary))
 		{
 			size_t dwLength = (size_t)file.GetLength();
 			byte* pBuffer = new byte[dwLength + 2];
@@ -2786,7 +2875,7 @@ public:
 		if (lPath == NULL) return;
 		this->Clear();
 		_wsetlocale(LC_ALL, _T("jpn"));
-		CStdioFile in;
+		CChronosStdioFile in;
 		if (in.Open(lPath, CFile::modeRead | CFile::shareDenyNone))
 		{
 			m_LogMsg.Format(_T("CustomURLList %s\n===============\n"), lPath);
@@ -2864,7 +2953,7 @@ public:
 		if (lPath == NULL) return;
 		this->Clear();
 		_wsetlocale(LC_ALL, _T("jpn"));
-		CStdioFile in;
+		CChronosStdioFile in;
 		if (in.Open(lPath, CFile::modeRead | CFile::shareDenyNone))
 		{
 			m_LogMsg.Format(_T("CFilterURLList %s\n===============\n"), lPath);
@@ -2966,7 +3055,7 @@ public:
 		if (lPath == NULL) return;
 		this->Clear();
 		_wsetlocale(LC_ALL, _T("jpn"));
-		CStdioFile in;
+		CChronosStdioFile in;
 		if (in.Open(lPath, CFile::modeRead | CFile::shareDenyNone))
 		{
 			m_LogMsg.Format(_T("CPopupFilterURLList %s\n===============\n"), lPath);
@@ -3069,7 +3158,7 @@ public:
 		if (lPath == NULL) return;
 		this->Clear();
 		_wsetlocale(LC_ALL, _T("jpn"));
-		CStdioFile in;
+		CChronosStdioFile in;
 		if (in.Open(lPath, CFile::modeRead | CFile::shareDenyNone))
 		{
 			m_LogMsg.Format(_T("CustomScriptList %s\n===============\n"), lPath);

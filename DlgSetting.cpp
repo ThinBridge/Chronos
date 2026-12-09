@@ -2095,7 +2095,7 @@ BOOL CDlgSetDomainFilter::OnInitDialog()
 		((CButton*)GetDlgItem(IDC_CHECK_ENABLE_URL_FILTER))->SetCheck(0);
 
 	_wsetlocale(LC_ALL, _T("jpn"));
-	CStdioFile in;
+	CChronosStdioFile in;
 	CString strPath;
 	strPath = theApp.m_strDomainFilterFileFullPath;
 	if (in.Open(strPath, CFile::modeReadWrite | CFile::shareDenyWrite | CFile::modeCreate | CFile::modeNoTruncate))
@@ -2184,7 +2184,7 @@ LRESULT CDlgSetDomainFilter::Set_OK(WPARAM wParam, LPARAM lParam)
 	}
 
 	_wsetlocale(LC_ALL, _T("jpn"));
-	CStdioFile out;
+	CChronosStdioFile out;
 	CString strPath;
 	strPath = theApp.m_strDomainFilterFileFullPath;
 	if (out.Open(strPath, CFile::modeWrite | CFile::modeCreate))
@@ -2525,7 +2525,7 @@ BOOL CDlgSetPopupFilter::OnInitDialog()
 		((CButton*)GetDlgItem(IDC_CHECK_ENABLE_POPUP_FILTER))->SetCheck(0);
 
 	_wsetlocale(LC_ALL, _T("jpn"));
-	CStdioFile in;
+	CChronosStdioFile in;
 	CString strPath;
 	strPath = theApp.m_strPopupFilterFileFullPath;
 	if (in.Open(strPath, CFile::modeReadWrite | CFile::shareDenyWrite | CFile::modeCreate | CFile::modeNoTruncate))
@@ -2614,7 +2614,7 @@ LRESULT CDlgSetPopupFilter::Set_OK(WPARAM wParam, LPARAM lParam)
 	}
 
 	_wsetlocale(LC_ALL, _T("jpn"));
-	CStdioFile out;
+	CChronosStdioFile out;
 	CString strPath;
 	strPath = theApp.m_strPopupFilterFileFullPath;
 	if (out.Open(strPath, CFile::modeWrite | CFile::modeCreate))
@@ -3215,7 +3215,7 @@ BOOL CDlgSetCustomScript::OnInitDialog()
 	else
 		GetDlgItem(IDC_SHOW_DEV_TOOLS)->EnableWindow(FALSE);
 	_wsetlocale(LC_ALL, _T("jpn"));
-	CStdioFile in;
+	CChronosStdioFile in;
 	CString strPath;
 	strPath = theApp.m_strCustomScriptConfFullPath;
 	if (in.Open(strPath, CFile::modeReadWrite | CFile::shareDenyWrite | CFile::modeCreate | CFile::modeNoTruncate))
@@ -3306,7 +3306,7 @@ LRESULT CDlgSetCustomScript::Set_OK(WPARAM wParam, LPARAM lParam)
 	}
 
 	_wsetlocale(LC_ALL, _T("jpn"));
-	CStdioFile out;
+	CChronosStdioFile out;
 	CString strPath;
 	strPath = theApp.m_strCustomScriptConfFullPath;
 	if (out.Open(strPath, CFile::modeWrite | CFile::modeCreate))

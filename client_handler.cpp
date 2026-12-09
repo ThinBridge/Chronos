@@ -881,7 +881,7 @@ bool ClientHandler::OnConsoleMessage(CefRefPtr<CefBrowser> browser,
 			strLogPath += _T("\\console.log");
 			strWriteLine.Format(_T("Message:%s\nSource:%s\nLine:%d\n"), (LPCWSTR)message.c_str(), (LPCWSTR)source.c_str(), line);
 			_wsetlocale(LC_ALL, _T("jpn"));
-			CStdioFile stdFile;
+			CChronosStdioFile stdFile;
 			if (stdFile.Open(strLogPath, CFile::modeWrite | CFile::shareDenyNone | CFile::modeCreate | CFile::modeNoTruncate))
 			{
 				TRY
