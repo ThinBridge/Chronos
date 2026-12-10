@@ -38,14 +38,19 @@ cmake -E make_directory cef-cache
 @REM -------------------------
 @REM Download CEF distribution
 @REM -------------------------
-@REM The CEF builds site distributes .tar.xz archives (.tar.bz2 is no longer available).
+@REM The CEF builds site distributes either .tar.xz or .tar.bz2 depending on the version
+@REM (for example 156.0.34 is .tar.xz only, 158.0.3 is .tar.bz2 only), so try .tar.xz first, then .tar.bz2.
 @REM Check CMakeLists.txt rather than the folder, so a broken or nested extraction is redone.
 IF NOT EXIST "cef-cache\%CEFVER%\CMakeLists.txt" (
 	cd cef-cache
-	IF NOT EXIST "%CEFVER%.tar.xz" (
-		powershell -C "(New-Object Net.WebClient).DownloadFile('%CEFHOST%/%CEFVER%.tar.xz', '%CEFVER%.tar.xz')"
+	IF NOT EXIST "%CEFVER%.tar.xz" IF NOT EXIST "%CEFVER%.tar.bz2" (
+		powershell -NoProfile -C "foreach ($e in 'tar.xz', 'tar.bz2') { $n = '%CEFVER%.' + $e; try { (New-Object Net.WebClient).DownloadFile('%CEFHOST%/' + $n, $n); Write-Host ('Downloaded: ' + $n); break } catch { Write-Host ('Not available: ' + $n); Remove-Item -LiteralPath $n -ErrorAction SilentlyContinue } }"
 	)
-	cmake -E tar -xf "%CEFVER%.tar.xz"
+	IF EXIST "%CEFVER%.tar.xz" (
+		cmake -E tar -xf "%CEFVER%.tar.xz"
+	) ELSE IF EXIST "%CEFVER%.tar.bz2" (
+		cmake -E tar -xf "%CEFVER%.tar.bz2"
+	)
 	cd "%BASEDIR%"
 )
 IF NOT EXIST "cef-cache\%CEFVER%\CMakeLists.txt" (
