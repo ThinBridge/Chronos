@@ -15,7 +15,7 @@ set BASEDIR=%~dp0
 IF NOT DEFINED CEFVER (
   echo Use the default CEF version.
   echo To build with a newer CEF version, set CEFVER explicitly.
-  set CEFVER=cef_binary_146.0.10+g8219561+chromium-146.0.7680.179_windows32_minimal
+  set CEFVER=cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows32_minimal
 )
 set CEFHOST=https://cef-builds.spotifycdn.com
 
@@ -38,10 +38,19 @@ cmake -E make_directory cef-cache
 @REM -------------------------
 @REM Download CEF distribution
 @REM -------------------------
-IF NOT EXIST "cef-cache\%CEFVER%" (
+@REM The CEF builds site distributes .tar.xz archives (.tar.bz2 is no longer available).
+@REM Check CMakeLists.txt rather than the folder, so a broken or nested extraction is redone.
+IF NOT EXIST "cef-cache\%CEFVER%\CMakeLists.txt" (
 	cd cef-cache
-	powershell -C "(New-Object Net.WebClient).DownloadFile('%CEFHOST%/%CEFVER%.tar.bz2', '%CEFVER%.tar.bz2')"
-	cmake -E tar -xjf %CEFVER%.tar.bz2%
+	IF NOT EXIST "%CEFVER%.tar.xz" (
+		powershell -C "(New-Object Net.WebClient).DownloadFile('%CEFHOST%/%CEFVER%.tar.xz', '%CEFVER%.tar.xz')"
+	)
+	cmake -E tar -xf "%CEFVER%.tar.xz"
+	cd "%BASEDIR%"
+)
+IF NOT EXIST "cef-cache\%CEFVER%\CMakeLists.txt" (
+	echo ERROR: cef-cache\%CEFVER%\CMakeLists.txt not found. Download or extraction failed.
+	exit /b 1
 )
 
 @echo =========== Current CEF cache folder ==================
