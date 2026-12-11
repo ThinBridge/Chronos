@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "include\cef_task.h"
 #include "Sazabi.h"
 #include "BroFrame.h"
 #include "Sazabi.h"
@@ -2697,6 +2698,27 @@ void CBrowserFrame::OnDestroy()
 	}
 }
 
+// ダウンロードダイアログ(CDlgDL)は ClientHandler::OnBeforeDownload で CEF UI スレッド上に
+// 生成される（multi_threaded_message_loop = true のため MFC スレッドとは別スレッド）。
+// 別スレッドで生成されたウィンドウは DestroyWindow できず、MFC のハンドルマップも
+// スレッドごとに異なるため、MFC スレッドから Release_DLDlg を呼ぶと、ウィンドウが残ったまま
+// CDlgDL が delete され、CEF UI スレッドで解放済みの CWnd が参照されてクラッシュする。
+// そのため、ダイアログの破棄は CEF UI スレッドで行う。
+class ReleaseDownloadDialogTask : public CefTask
+{
+public:
+	explicit ReleaseDownloadDialogTask(UINT nBrowserId)
+		: m_nBrowserId(nBrowserId) {}
+	void Execute() override
+	{
+		theApp.m_DlMgr.Release_DLDlg(m_nBrowserId);
+	}
+
+private:
+	UINT m_nBrowserId;
+	IMPLEMENT_REFCOUNTING(ReleaseDownloadDialogTask);
+};
+
 void CBrowserFrame::OnCloseDelay()
 {
 	PROC_TIME(OnCloseDelay)
@@ -2712,7 +2734,13 @@ void CBrowserFrame::OnCloseDelay()
 		}
 		INT nBrowserId = m_wndView.GetBrowserId();
 		if (nBrowserId >= 0)
-			theApp.m_DlMgr.Release_DLDlg(nBrowserId);
+		{
+			// ダウンロードはキャンセル扱いにする（ClientHandler::OnDownloadUpdated でキャンセルされる）。
+			// 進行中フラグも下ろし、ClientHandler::DoClose で再度確認ダイアログが出ないようにする。
+			theApp.m_DlMgr.Cancel(nBrowserId);
+			theApp.m_DlMgr.SetDlProgress(nBrowserId, FALSE);
+			CefPostTask(TID_UI, new ReleaseDownloadDialogTask(nBrowserId));
+		}
 	}
 	HANDLE hEvent = {0};
 	try
