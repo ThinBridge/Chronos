@@ -1018,7 +1018,7 @@ bool ClientHandler::OnBeforeDownload(CefRefPtr<CefBrowser> browser,
 					theApp.m_pLogDisp->SendLog(LOG_DOWNLOAD, strFileName, strURL);
 				}
 				::SendMessageTimeout(hWindow, WM_APP_CEF_BEFORE_DOWNLOAD, (WPARAM)TRUE, NULL, SMTO_NORMAL, 1000, NULL);
-				theApp.m_DlMgr.Init_DLDlg(theApp.m_pMainWnd, nBrowserId);
+				theApp.m_DlMgr.Init_DLDlg(theApp.m_pMainWnd->GetSafeHwnd(), nBrowserId);
 				theApp.m_DlMgr.SetDlProgress(nBrowserId, TRUE);
 			}
 		}
