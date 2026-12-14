@@ -2703,7 +2703,9 @@ void CBrowserFrame::OnDestroy()
 // 別スレッドで生成されたウィンドウは DestroyWindow できず、MFC のハンドルマップも
 // スレッドごとに異なるため、MFC スレッドから Release_DLDlg を呼ぶと、ウィンドウが残ったまま
 // CDlgDL が delete され、CEF UI スレッドで解放済みの CWnd が参照されてクラッシュする。
-// そのため、ダイアログの破棄は CEF UI スレッドで行う。
+// また、m_DlMgr の配列は CEF UI スレッド（NewDLDlg など）で排他制御なしに更新されるため、
+// MFC スレッドから参照・更新すると、別タブのダウンロード開始などと競合する。
+// そのため、m_DlMgr の操作はすべて CEF UI スレッドで行う。
 class ReleaseDownloadDialogTask : public CefTask
 {
 public:
@@ -2711,6 +2713,8 @@ public:
 		: m_nBrowserId(nBrowserId) {}
 	void Execute() override
 	{
+		// 破棄後は IsDlProgress が FALSE、IsCanceled が TRUE を返すため、
+		// Cancel や SetDlProgress を別途呼ぶ必要はない。
 		theApp.m_DlMgr.Release_DLDlg(m_nBrowserId);
 	}
 
@@ -2734,13 +2738,7 @@ void CBrowserFrame::OnCloseDelay()
 		}
 		INT nBrowserId = m_wndView.GetBrowserId();
 		if (nBrowserId >= 0)
-		{
-			// ダウンロードはキャンセル扱いにする（ClientHandler::OnDownloadUpdated でキャンセルされる）。
-			// 進行中フラグも下ろし、ClientHandler::DoClose で再度確認ダイアログが出ないようにする。
-			theApp.m_DlMgr.Cancel(nBrowserId);
-			theApp.m_DlMgr.SetDlProgress(nBrowserId, FALSE);
 			CefPostTask(TID_UI, new ReleaseDownloadDialogTask(nBrowserId));
-		}
 	}
 	HANDLE hEvent = {0};
 	try
