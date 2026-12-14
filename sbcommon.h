@@ -723,6 +723,20 @@ namespace SBUtil
 		HANDLE hProcess = ::GetCurrentProcess();
 		return GetProcessStringSid(hProcess);
 	}
+	// 現在のプロセスがAppContainerの中で動いているかどうか
+	static BOOL IsRunningInAppContainer()
+	{
+		HANDLE hToken = NULL;
+		if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &hToken))
+		{
+			return FALSE;
+		}
+		DWORD dwIsAppContainer = 0;
+		DWORD dwLength = 0;
+		BOOL br = ::GetTokenInformation(hToken, TokenIsAppContainer, &dwIsAppContainer, sizeof(dwIsAppContainer), &dwLength);
+		::CloseHandle(hToken);
+		return (br && dwIsAppContainer != 0) ? TRUE : FALSE;
+	}
 
 	static bool GetMonitorWorkRectM(HMONITOR hMon, LPRECT prcWork, LPRECT prcMonitor = NULL)
 	{
