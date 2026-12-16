@@ -48,14 +48,14 @@
     <OutDir>.\R32\</OutDir>
     <IntDir>.\ChronosRelease\</IntDir>
     <LinkIncremental>false</LinkIncremental>
-    <TargetName>ChronosN</TargetName>
+    <TargetName>ChronosApp</TargetName>
     <CodeAnalysisRuleSet>Sazabi.ruleset</CodeAnalysisRuleSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='D64_CSG|Win32'">
     <OutDir>.\D32\</OutDir>
     <IntDir>.\ChronosDebug\</IntDir>
     <LinkIncremental>false</LinkIncremental>
-    <TargetName>ChronosN</TargetName>
+    <TargetName>ChronosApp</TargetName>
     <CodeAnalysisRuleSet>Sazabi.ruleset</CodeAnalysisRuleSet>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='R64_CSG|Win32'">
@@ -102,7 +102,7 @@
     <Link>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <SubSystem>Windows</SubSystem>
-      <OutputFile>.\R32\ChronosN.dll</OutputFile>
+      <OutputFile>.\R32\ChronosApp.dll</OutputFile>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <ProgramDatabaseFile>.\ChronosRelease\Chronos.pdb</ProgramDatabaseFile>
       <GenerateMapFile>true</GenerateMapFile>
@@ -123,8 +123,8 @@
       </AdditionalOptions>
     </Link>
     <PostBuildEvent>
-      <Message>Create ChronosN.exe from CEF bootstrap.exe (CEF sandbox)</Message>
-      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(ProjectDir)tools\setup-bootstrap-exe.ps1" -Bootstrap "$(OutDir)bootstrap.exe" -Source "$(TargetPath)" -Target "$(OutDir)$(TargetName).exe" -Manifest "$(ProjectDir)res\sazabi.manifest" -MtExe "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x86\mt.exe"</Command>
+      <Message>Create ChronosN.exe from CEF bootstrap.exe (loads ChronosN.dll, see subprocess\ChronosSubprocess.vcxproj)</Message>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(ProjectDir)tools\setup-bootstrap-exe.ps1" -Bootstrap "$(OutDir)bootstrap.exe" -Source "$(TargetPath)" -Target "$(OutDir)ChronosN.exe" -Manifest "$(ProjectDir)res\sazabi.manifest" -MtExe "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x86\mt.exe"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='D64_CSG|Win32'">
@@ -179,8 +179,8 @@
       <StackCommitSize>16384</StackCommitSize>
     </Link>
     <PostBuildEvent>
-      <Message>Create ChronosN.exe from CEF bootstrap.exe (CEF sandbox)</Message>
-      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(ProjectDir)tools\setup-bootstrap-exe.ps1" -Bootstrap "$(OutDir)bootstrap.exe" -Source "$(TargetPath)" -Target "$(OutDir)$(TargetName).exe" -Manifest "$(ProjectDir)res\sazabi.manifest" -MtExe "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x86\mt.exe"</Command>
+      <Message>Create ChronosN.exe from CEF bootstrap.exe (loads ChronosN.dll, see subprocess\ChronosSubprocess.vcxproj)</Message>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(ProjectDir)tools\setup-bootstrap-exe.ps1" -Bootstrap "$(OutDir)bootstrap.exe" -Source "$(TargetPath)" -Target "$(OutDir)ChronosN.exe" -Manifest "$(ProjectDir)res\sazabi.manifest" -MtExe "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x86\mt.exe"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -219,6 +219,7 @@
     <ClInclude Include="BroView.h" />
     <ClInclude Include="chrome_command_ids.h" />
     <ClInclude Include="client_app.h" />
+    <ClInclude Include="chronos_ext_messages.h" />
     <ClInclude Include="client_handler.h" />
     <ClInclude Include="client_util.h" />
     <ClInclude Include="CTabWnd.h" />
@@ -284,6 +285,13 @@
   </ItemGroup>
   <ItemGroup>
     <Manifest Include="res\sazabi.manifest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="subprocess\ChronosSubprocess.vcxproj">
+      <Project>{5B0E6C1F-7C8D-4E5A-9B0C-3E2D1F4A6B71}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

@@ -2,6 +2,7 @@
 #include "Sazabi.h"
 
 #include "MainFrm.h"
+#include <corecrt_startup.h>
 #ifdef _DEBUG
 #define new DEBUG_NEW
 #undef THIS_FILE
@@ -5196,52 +5197,31 @@ int AFXAPI AfxWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmd
 	setlocale(LC_ALL, "Japanese");
 
 	int nRet = 0;
-	CString strCommandLineData;
-	strCommandLineData = ::GetCommandLine();
-	if (strCommandLineData.Find(_T("--type=")) > 0)
-	{
-#if CHROME_VERSION_MAJOR < 112
-		CefEnableHighDPISupport();
-#endif
-		CefMainArgs mainargs(g_hProcessInstance ? g_hProcessInstance : hInstance);
-		void* sandbox_info = g_pSandboxInfo;
-		if (strCommandLineData.Find(_T("--type=renderer")) > 0)
-		{
-			CefRefPtr<CefApp> app;
-			app = new AppRenderer();
-			int exitCode = CefExecuteProcess(mainargs, app.get(), sandbox_info);
-			if (exitCode >= 0)
-			{
-				return exitCode;
-			}
-		}
-		int exit_code = CefExecuteProcess(mainargs, nullptr, sandbox_info);
-		if (exit_code >= 0)
-		{
-			return exit_code;
-		}
-	}
+	// Sub-processes (--type=...) are handled by ChronosN.dll (subprocess/subprocess_main.cpp).
 	nRet = MY_WinMain(hInstance, hPrevInstance, lpCmdLine, nCmdShow);
 	return nRet;
 }
 
 /*
- * Entry point called by CEF's bootstrap.exe (deployed as ChronosN.exe).
+ * Entry point of the browser process, called by ChronosN.dll.
  *
- * Since CEF 138, the Windows sandbox is provided by bootstrap.exe, which loads
- * the client DLL that has the same name as the executable (ChronosN.dll) and
- * calls this function in the browser process and in every sub-process.
+ * Since CEF 138, the Windows sandbox is provided by CEF's bootstrap.exe
+ * (deployed as ChronosN.exe), which loads ChronosN.dll in every process.
+ * ChronosN.dll handles the sandboxed sub-processes by itself and loads this
+ * DLL (ChronosApp.dll, MFC application) only in the browser process.
  * https://chromiumembedded.github.io/cef/sandbox_setup
  */
-int RunWinMain(HINSTANCE hInstance, LPWSTR lpCmdLine, int nCmdShow, void* sandbox_info, cef_version_info_t* version_info)
+extern "C" __declspec(dllexport) int ChronosAppMain(HINSTANCE hInstance, LPWSTR lpCmdLine, int nCmdShow, void* sandbox_info)
 {
-	UNREFERENCED_PARAMETER(version_info);
 	g_hProcessInstance = hInstance;
 	g_pSandboxInfo = sandbox_info;
 	// MFC is statically linked into this DLL. Initialize it as an executable
 	// (as appmodul.cpp does for an EXE), since this DLL takes the role of the
 	// application (e.g. AfxOleInit() creates the message filter only for an EXE).
 	AfxInitialize(FALSE, _MFC_VER);
+	// The CRT of a DLL does not parse the command line. Initialize __argc and
+	// __wargv as the startup code of an EXE does (used by InitParseCommandLine()).
+	_configure_wide_argv(_crt_argv_unexpanded_arguments);
 	// MFC resources (dialogs, strings, icons) live in this DLL.
 	return AfxWinMain(reinterpret_cast<HINSTANCE>(&__ImageBase), NULL, lpCmdLine, nCmdShow);
 }

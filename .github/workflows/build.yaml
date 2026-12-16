@@ -35,7 +35,10 @@ jobs:
       - name: Prepare upload
         run: move R32 Chronos
       - name: Prepare Chronos.exe to launch easily
-        run: echo F | xcopy /V /F /Y Chronos\ChronosN.exe Chronos\Chronos.exe
+        # Chronos.exe is CEF's bootstrap.exe, which loads the DLL with the same name (Chronos.dll).
+        run: |
+          echo F | xcopy /V /F /Y Chronos\ChronosN.exe Chronos\Chronos.exe
+          echo F | xcopy /V /F /Y Chronos\ChronosN.dll Chronos\Chronos.dll
       - if: matrix.version == 'current'
         name: Upload Build
         uses: actions/upload-artifact@v7

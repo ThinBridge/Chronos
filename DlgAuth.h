@@ -13,6 +13,8 @@ public:
 	CWnd* m_pWnd;
 	HWND m_hStopWnd;
 	WNDCLASSEX m_wndClass;
+	// FALSE when shown from a thread other than the MFC thread (no CefRunMessageLoop()).
+	BOOL m_bPumpCefMessageLoop;
 
 #ifdef AFX_DESIGN_TIME
 	enum

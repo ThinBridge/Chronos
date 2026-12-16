@@ -6,3 +6,7 @@ lib/
 include/
 rlib/
 cef-cache/
+ChronosDebug/
+ChronosRelease/
+SubprocessDebug/
+SubprocessRelease/

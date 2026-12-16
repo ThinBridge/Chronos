@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same rules as the main project. Needed because the build passes
+     /p:CodeAnalysisRuleSet=Sazabi.ruleset, which is resolved per project folder. -->
+<RuleSet Name="Chronos subprocess rules" Description="Includes ..\Sazabi.ruleset" ToolsVersion="16.0">
+  <Include Path="..\Sazabi.ruleset" Action="Default" />
+</RuleSet>

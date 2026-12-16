@@ -31,18 +31,6 @@
 #define uint32 uint32_t
 #endif
 
-class MyV8Handler : public CefV8Handler
-{
-public:
-	MyV8Handler() {}
-	virtual bool Execute(const CefString& name,
-			     CefRefPtr<CefV8Value> object,
-			     const CefV8ValueList& arguments,
-			     CefRefPtr<CefV8Value>& retval,
-			     CefString& exception) override;
-	// Provide the reference counting implementation for this class.
-	IMPLEMENT_REFCOUNTING(MyV8Handler);
-};
 // ClientHandler implementation.
 class ClientHandler : public CefClient,
 		      public CefContextMenuHandler,
@@ -337,83 +325,7 @@ private:
 	bool IsUsableCommand(int id);
 	bool IsAllowedPopup(CefString url);
 };
-class AppRenderer : public CefApp, public CefRenderProcessHandler
-{
-public:
-	AppRenderer() {}
-	virtual ~AppRenderer() {}
-
-	virtual CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override
-	{
-		return this;
-	}
-	virtual void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra_info) override
-	{
-		if (browser)
-		{
-			CefRefPtr<CefFrame> frame;
-			frame = browser->GetMainFrame();
-			if (frame)
-			{
-				UINT iPID = 0;
-				iPID = ::GetCurrentProcessId();
-				CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create("SET_PID");
-				CefRefPtr<CefListValue> args = msg->GetArgumentList();
-				args->SetInt(0, iPID);
-				frame->SendProcessMessage(PID_BROWSER, msg);
-			}
-		}
-	}
-	virtual void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override
-	{
-		CefRefPtr<CefV8Value> object = context->GetGlobal();
-		CefRefPtr<CefV8Handler> MyHandler = new MyV8Handler();
-		CefRefPtr<CefV8Value> func = CefV8Value::CreateFunction("ChronosExt_DlgLogin", MyHandler);
-		object->SetValue("ChronosExt_DlgLogin", func, V8_PROPERTY_ATTRIBUTE_NONE);
-		CefRefPtr<CefV8Value> func2 = CefV8Value::CreateFunction("ChronosExt_DlgPWChange", MyHandler);
-		object->SetValue("ChronosExt_DlgPWChange", func2, V8_PROPERTY_ATTRIBUTE_NONE);
-		CefRefPtr<CefV8Value> func3 = CefV8Value::CreateFunction("ChronosExt_AppActive", MyHandler);
-		object->SetValue("ChronosExt_AppActive", func3, V8_PROPERTY_ATTRIBUTE_NONE);
-	}
-
-	virtual bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
-					      CefRefPtr<CefFrame> frame,
-					      CefProcessId source_process,
-					      CefRefPtr<CefProcessMessage> message) override
-	{
-		CefString strName = message->GetName();
-		CString strFilterName;
-		strFilterName = (LPCWSTR)strName.c_str();
-		strFilterName.TrimLeft();
-		strFilterName.TrimRight();
-		if (strFilterName == _T("GET_PID"))
-		{
-			if (frame)
-			{
-				UINT iPID = 0;
-				iPID = ::GetCurrentProcessId();
-				UINT iNowPID = 0;
-				CefRefPtr<CefListValue> args = message->GetArgumentList();
-				if (args->GetType(0) == VTYPE_INT)
-				{
-					iNowPID = args->GetInt(0);
-				}
-				if (iNowPID != iPID)
-				{
-					CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create("SET_PID");
-					CefRefPtr<CefListValue> args = msg->GetArgumentList();
-					args->SetInt(0, iPID);
-					frame->SendProcessMessage(PID_BROWSER, msg);
-				}
-			}
-			return true;
-		}
-		return false;
-	}
-
-private:
-	IMPLEMENT_REFCOUNTING(AppRenderer);
-	DISALLOW_COPY_AND_ASSIGN(AppRenderer);
-};
+// The renderer process side (CefRenderProcessHandler, ChronosExt_* functions)
+// is implemented in ChronosN.dll: subprocess/renderer_app.cpp.
 //#pragma warning(disable : 26812)
 #pragma warning(pop)

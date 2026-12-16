@@ -56,9 +56,8 @@
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 #pragma warning(pop)
-// The CEF sandbox is provided by bootstrap.exe (deployed as ChronosN.exe), which
-// loads ChronosN.dll and calls RunWinMain() (declared in cef_sandbox_win.h).
-#include "include/cef_sandbox_win.h"
+// Chronos runs as ChronosApp.dll, loaded by ChronosN.dll (see ChronosAppMain()).
+#include "chronos_ext_messages.h"
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 extern HINSTANCE g_hProcessInstance;
 extern void* g_pSandboxInfo;
