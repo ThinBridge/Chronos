@@ -19,13 +19,13 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='D64_CSG|Win32'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseOfMfc>Static</UseOfMfc>
     <CharacterSet>Unicode</CharacterSet>
     <PlatformToolset>v143</PlatformToolset>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='R64_CSG|Win32'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseOfMfc>Static</UseOfMfc>
     <CharacterSet>Unicode</CharacterSet>
     <WholeProgramOptimization>true</WholeProgramOptimization>
@@ -102,8 +102,7 @@
     <Link>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <SubSystem>Windows</SubSystem>
-      <OutputFile>.\R32\ChronosN.exe</OutputFile>
-      <TerminalServerAware>true</TerminalServerAware>
+      <OutputFile>.\R32\ChronosN.dll</OutputFile>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <ProgramDatabaseFile>.\ChronosRelease\Chronos.pdb</ProgramDatabaseFile>
       <GenerateMapFile>true</GenerateMapFile>
@@ -123,6 +122,10 @@
       <AdditionalOptions>
       </AdditionalOptions>
     </Link>
+    <PostBuildEvent>
+      <Message>Create ChronosN.exe from CEF bootstrap.exe (CEF sandbox)</Message>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(ProjectDir)tools\setup-bootstrap-exe.ps1" -Bootstrap "$(OutDir)bootstrap.exe" -Source "$(TargetPath)" -Target "$(OutDir)$(TargetName).exe" -Manifest "$(ProjectDir)res\sazabi.manifest" -MtExe "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x86\mt.exe"</Command>
+    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='D64_CSG|Win32'">
     <ClCompile>
@@ -174,8 +177,11 @@
       <StackReserveSize>4194304</StackReserveSize>
       <HeapCommitSize>16384</HeapCommitSize>
       <StackCommitSize>16384</StackCommitSize>
-      <TerminalServerAware>true</TerminalServerAware>
     </Link>
+    <PostBuildEvent>
+      <Message>Create ChronosN.exe from CEF bootstrap.exe (CEF sandbox)</Message>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(ProjectDir)tools\setup-bootstrap-exe.ps1" -Bootstrap "$(OutDir)bootstrap.exe" -Source "$(TargetPath)" -Target "$(OutDir)$(TargetName).exe" -Manifest "$(ProjectDir)res\sazabi.manifest" -MtExe "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x86\mt.exe"</Command>
+    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="APIHook.cpp" />

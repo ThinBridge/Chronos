@@ -67,6 +67,10 @@ CSazabi::~CSazabi()
 }
 CSazabi theApp;
 
+// Set by RunWinMain() when launched via CEF's bootstrap.exe.
+HINSTANCE g_hProcessInstance = NULL; // HINSTANCE of the executable (bootstrap)
+void* g_pSandboxInfo = NULL;         // CEF sandbox information
+
 /*
  * ThinAppの配下のプロセスとしてChronosを起動する。
  */
@@ -229,7 +233,8 @@ BOOL CSazabi::InitFunc_Paths()
 	TCHAR szDir1[_MAX_DIR + 1] = {0};
 	TCHAR szFileName1[_MAX_FNAME + 1] = {0};
 	TCHAR szExt1[_MAX_EXT + 1] = {0};
-	GetModuleFileName(AfxGetInstanceHandle(), szPath1, MAX_PATH);
+	// Use the executable (ChronosN.exe = CEF bootstrap) path, not ChronosN.dll.
+	GetModuleFileName(NULL, szPath1, MAX_PATH);
 	_tsplitpath_s(szPath1, szDrive1, _MAX_DRIVE, szDir1, _MAX_DIR, szFileName1, _MAX_FNAME, szExt1, _MAX_EXT);
 
 	m_strExeFullPath = szPath1;
@@ -4185,8 +4190,8 @@ void CSazabi::InitializeCef()
 	CefEnableHighDPISupport();
 #endif
 
-	CefMainArgs mainargs(m_hInstance);
-	void* sandbox_info = NULL;
+	CefMainArgs mainargs(g_hProcessInstance ? g_hProcessInstance : m_hInstance);
+	void* sandbox_info = g_pSandboxInfo;
 
 	CefSettings settings;
 
@@ -4204,7 +4209,9 @@ void CSazabi::InitializeCef()
 	settings.chrome_runtime = true;
 #endif
 
-	settings.no_sandbox = true;
+	// Chronos is launched via CEF's bootstrap.exe (renamed to ChronosN.exe), which
+	// provides sandbox_info. Enable the sandbox only when it is available.
+	settings.no_sandbox = (sandbox_info == NULL);
 
 
 	CString strLocale;
@@ -5196,8 +5203,8 @@ int AFXAPI AfxWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmd
 #if CHROME_VERSION_MAJOR < 112
 		CefEnableHighDPISupport();
 #endif
-		CefMainArgs mainargs(hInstance);
-		void* sandbox_info = NULL;
+		CefMainArgs mainargs(g_hProcessInstance ? g_hProcessInstance : hInstance);
+		void* sandbox_info = g_pSandboxInfo;
 		if (strCommandLineData.Find(_T("--type=renderer")) > 0)
 		{
 			CefRefPtr<CefApp> app;
@@ -5216,5 +5223,26 @@ int AFXAPI AfxWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmd
 	}
 	nRet = MY_WinMain(hInstance, hPrevInstance, lpCmdLine, nCmdShow);
 	return nRet;
+}
+
+/*
+ * Entry point called by CEF's bootstrap.exe (deployed as ChronosN.exe).
+ *
+ * Since CEF 138, the Windows sandbox is provided by bootstrap.exe, which loads
+ * the client DLL that has the same name as the executable (ChronosN.dll) and
+ * calls this function in the browser process and in every sub-process.
+ * https://chromiumembedded.github.io/cef/sandbox_setup
+ */
+int RunWinMain(HINSTANCE hInstance, LPWSTR lpCmdLine, int nCmdShow, void* sandbox_info, cef_version_info_t* version_info)
+{
+	UNREFERENCED_PARAMETER(version_info);
+	g_hProcessInstance = hInstance;
+	g_pSandboxInfo = sandbox_info;
+	// MFC is statically linked into this DLL. Initialize it as an executable
+	// (as appmodul.cpp does for an EXE), since this DLL takes the role of the
+	// application (e.g. AfxOleInit() creates the message filter only for an EXE).
+	AfxInitialize(FALSE, _MFC_VER);
+	// MFC resources (dialogs, strings, icons) live in this DLL.
+	return AfxWinMain(reinterpret_cast<HINSTANCE>(&__ImageBase), NULL, lpCmdLine, nCmdShow);
 }
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
