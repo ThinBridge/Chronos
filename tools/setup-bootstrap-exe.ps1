@@ -8,10 +8,12 @@
   as the executable (ChronosN.exe -> ChronosN.dll) and calls its RunWinMain().
 
   This script:
-    1. copies bootstrap.exe to <Target>,
-    2. replaces the icon and version resources of <Target> with those of <Source>
-       (ChronosN.dll), so that the executable looks like Chronos,
-    3. merges Chronos's application manifest into <Target> (DPI awareness etc.),
+    1. merges the manifest of bootstrap.exe with Chronos's application manifest
+       (DPI awareness etc.) into a temporary file,
+    2. copies bootstrap.exe to a temporary file and, in a single resource update,
+       replaces its icon and version resources with those of <Source>
+       (ChronosApp.dll) and its manifest with the merged one,
+    3. copies the result to <Target>,
     4. grants read/execute permission to "ALL RESTRICTED APPLICATION PACKAGES"
        on the output folder, which the sandboxed (LPAC) sub-processes require.
        See https://github.com/chromiumembedded/cef/issues/3791
@@ -134,11 +136,27 @@ public static class ChronosResourceCopier
         return result;
     }
 
-    // Replace resources of the given types in 'target' with those of 'source'.
-    public static int Copy(string source, string target, int[] types)
+    const int RT_MANIFEST = 24;
+
+    // Replace resources of the given types in 'target' with those of 'source',
+    // and the application manifest (RT_MANIFEST #1) with 'manifest'.
+    // Everything is written with one BeginUpdateResource/EndUpdateResource,
+    // so the file is opened for writing only once.
+    public static int Copy(string source, string target, int[] types, byte[] manifest)
     {
         List<Res> remove = Enumerate(target, types, false);
         List<Res> add = Enumerate(source, types, true);
+        if (manifest != null)
+        {
+            List<Res> manifests = Enumerate(target, new int[] { RT_MANIFEST }, false);
+            ushort lang = 0;
+            foreach (Res r in manifests)
+            {
+                if (r.Name is int && (int)r.Name == 1) lang = r.Lang;
+                remove.Add(r);
+            }
+            add.Add(new Res { Type = RT_MANIFEST, Name = 1, Lang = lang, Data = manifest });
+        }
 
         IntPtr hUpdate = BeginUpdateResourceW(target, false);
         if (hUpdate == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "BeginUpdateResource: " + target);
@@ -173,15 +191,40 @@ if (-not (Test-Path -LiteralPath $Bootstrap)) {
   throw "bootstrap.exe not found: $Bootstrap (run setup-cef.bat first)"
 }
 
-Copy-Item -LiteralPath $Bootstrap -Destination $Target -Force
+# Work on temporary files and write <Target> only once at the end. Editing
+# <Target> in several steps (resource update, then mt.exe) failed randomly with
+# "used by another process", because antivirus software opens a freshly
+# written executable right away.
+$workDir = Join-Path ([IO.Path]::GetTempPath()) ("chronos-bootstrap-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $workDir | Out-Null
+try {
+  # Merge the bootstrap manifest (#1) with Chronos's manifest. Only bootstrap.exe
+  # is read here; it is not modified.
+  $mergedManifest = Join-Path $workDir "merged.manifest"
+  & $MtExe -nologo -inputresource:"$((Resolve-Path -LiteralPath $Bootstrap).Path);#1" -manifest "$Manifest" -out:"$mergedManifest"
+  if ($LASTEXITCODE -ne 0) { throw "mt.exe failed with exit code $LASTEXITCODE" }
 
-# RT_ICON = 3, RT_GROUP_ICON = 14, RT_VERSION = 16
-$count = [ChronosResourceCopier]::Copy((Resolve-Path -LiteralPath $Source).Path, (Resolve-Path -LiteralPath $Target).Path, @(3, 14, 16))
-Write-Host "Copied $count icon/version resources from $Source to $Target"
+  $workExe = Join-Path $workDir "ChronosN.exe"
+  Copy-Item -LiteralPath $Bootstrap -Destination $workExe -Force
 
-# Merge the bootstrap manifest (#1) with Chronos's manifest.
-& $MtExe -nologo -inputresource:"$Target;#1" -manifest "$Manifest" -outputresource:"$Target;#1"
-if ($LASTEXITCODE -ne 0) { throw "mt.exe failed with exit code $LASTEXITCODE" }
+  # RT_ICON = 3, RT_GROUP_ICON = 14, RT_VERSION = 16
+  $count = [ChronosResourceCopier]::Copy((Resolve-Path -LiteralPath $Source).Path, $workExe, @(3, 14, 16), [IO.File]::ReadAllBytes($mergedManifest))
+  Write-Host "Copied $count icon/version/manifest resources from $Source and $Manifest"
+
+  # <Target> may still be open briefly (e.g. scanned after the previous build).
+  for ($attempt = 1; ; $attempt++) {
+    try {
+      Copy-Item -LiteralPath $workExe -Destination $Target -Force
+      break
+    } catch {
+      if ($attempt -ge 10) { throw }
+      Write-Host "Copying to $Target failed ($($_.Exception.Message)); retrying ($attempt/10)"
+      Start-Sleep -Seconds 1
+    }
+  }
+} finally {
+  Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 # LPAC (sandboxed sub-processes) needs read/execute access to the binaries.
 $outDir = Split-Path -Parent (Resolve-Path -LiteralPath $Target).Path
