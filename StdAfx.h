@@ -56,13 +56,11 @@
 #pragma pop_macro("max")
 #pragma pop_macro("min")
 #pragma warning(pop)
-// Set to 0 to disable sandbox support.
-#define CEF_ENABLE_SANDBOX 0
-#if CEF_ENABLE_SANDBOX
-// The cef_sandbox.lib static library is currently built with VS2010. It may not
-// link successfully with other VS versions.
-#pragma comment(lib, "cef_sandbox.lib")
-#endif
+// Chronos runs as ChronosApp.dll, loaded by ChronosN.dll (see ChronosAppMain()).
+#include "chronos_ext_messages.h"
+extern "C" IMAGE_DOS_HEADER __ImageBase;
+extern HINSTANCE g_hProcessInstance;
+extern void* g_pSandboxInfo;
 
 #define WM_APP_CEF_LOAD_START	   (WM_APP + 301)
 #define WM_APP_CEF_LOAD_END	   (WM_APP + 302)

@@ -2270,6 +2270,119 @@ bool ClientHandler::OnDragEnter(CefRefPtr<CefBrowser> browser,
 	return false;
 }
 #endif
+namespace
+{
+// ChronosExt_DlgLogin / ChronosExt_DlgPWChange request from the renderer process.
+struct ChronosExtDialogRequest
+{
+	CefRefPtr<CefFrame> frame;
+	int requestId = 0;
+	CString name;
+	CString args[4];
+};
+
+// Resolve the window specified by the ChronosExtParentWnd argument.
+HWND GetChronosExtParentWnd(const CString& strParentWnd)
+{
+	HWND hWnd = NULL;
+	if (!strParentWnd.IsEmpty())
+		hWnd = (HWND)_ttoll(strParentWnd);
+	if (!hWnd || !::IsWindow(hWnd))
+		hWnd = ::GetForegroundWindow();
+	if (!hWnd || !::IsWindow(hWnd))
+		hWnd = ::GetActiveWindow();
+	return hWnd;
+}
+
+CString EscapeChronosExtJsonValue(CString str)
+{
+	str.Replace(_T("\\"), _T("\\\\"));
+	str.Replace(_T("\""), _T("\\\""));
+	str.Replace(_T("/"), _T("\\/"));
+	return str;
+}
+
+void SendChronosExtResult(CefRefPtr<CefFrame> frame, int requestId, bool ok, CefString json)
+{
+	if (!frame || !frame->IsValid())
+		return;
+	CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(CHRONOS_EXT_MSG_RESULT);
+	CefRefPtr<CefListValue> args = msg->GetArgumentList();
+	args->SetInt(0, requestId);
+	args->SetBool(1, ok);
+	args->SetString(2, json);
+	frame->SendProcessMessage(PID_RENDERER, msg);
+}
+
+// Sends the result of a ChronosExt_* dialog on the CEF UI thread.
+class ChronosExtResultTask : public CefTask
+{
+public:
+	ChronosExtResultTask(CefRefPtr<CefFrame> frame, int requestId, bool ok, const CefString& json)
+	    : m_frame(frame), m_requestId(requestId), m_ok(ok), m_json(json) {}
+	void Execute() override { SendChronosExtResult(m_frame, m_requestId, m_ok, m_json); }
+
+private:
+	CefRefPtr<CefFrame> m_frame;
+	int m_requestId;
+	bool m_ok;
+	CefString m_json;
+	IMPLEMENT_REFCOUNTING(ChronosExtResultTask);
+};
+
+// Show the dialog requested by a ChronosExt_* function, and send the result
+// back to the renderer process. This runs on its own thread so that neither
+// the CEF UI thread nor the MFC thread is blocked while the dialog is shown
+// (the dialog used to be shown by the renderer process before the sandbox
+// was enabled).
+UINT ChronosExtDialogThread(LPVOID pParam)
+{
+	std::unique_ptr<ChronosExtDialogRequest> request(static_cast<ChronosExtDialogRequest*>(pParam));
+	bool ok = false;
+	CString strJson;
+	CWnd* pWnd = NULL;
+	if (request->name == _T(CHRONOS_EXT_MSG_DLG_LOGIN))
+	{
+		// args: text, caption, parent HWND
+		pWnd = CWnd::FromHandle(GetChronosExtParentWnd(request->args[2]));
+		CDlgAuth Dlg(pWnd);
+		Dlg.m_bPumpCefMessageLoop = FALSE;
+		Dlg.m_strMsgTxt = request->args[0];
+		Dlg.m_strCaption = request->args[1];
+		if (Dlg.DoModal() == IDOK)
+		{
+			ok = true;
+			strJson.Format(_T("{\"username\": \"%s\",\"password\": \"%s\"}"),
+				       (LPCTSTR)EscapeChronosExtJsonValue(Dlg.m_strID),
+				       (LPCTSTR)EscapeChronosExtJsonValue(Dlg.m_strPW));
+		}
+	}
+	else if (request->name == _T(CHRONOS_EXT_MSG_DLG_PWCHANGE))
+	{
+		// args: id, text, caption, parent HWND
+		pWnd = CWnd::FromHandle(GetChronosExtParentWnd(request->args[3]));
+		CDlgAuthPWC Dlg(pWnd);
+		Dlg.m_strID = request->args[0];
+		Dlg.m_strMsgTxt = request->args[1];
+		Dlg.m_strCaption = request->args[2];
+		if (Dlg.DoModal() == IDOK)
+		{
+			ok = true;
+			strJson.Format(_T("{\"username\": \"%s\",\"current_password\": \"%s\",\"new_password\": \"%s\"}"),
+				       (LPCTSTR)EscapeChronosExtJsonValue(request->args[0]),
+				       (LPCTSTR)EscapeChronosExtJsonValue(Dlg.m_strPW_Current),
+				       (LPCTSTR)EscapeChronosExtJsonValue(Dlg.m_strPW_NEW));
+		}
+	}
+	if (ok && pWnd && ::IsWindow(pWnd->m_hWnd))
+	{
+		pWnd->PostMessage(WM_COMMAND, WM_ACTIVE_FRM, 0);
+	}
+	CefPostTask(TID_UI, new ChronosExtResultTask(request->frame, request->requestId, ok, CefString((LPCTSTR)strJson)));
+	return 0;
+}
+} // namespace
+
 bool ClientHandler::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
 					     CefRefPtr<CefFrame> frame,
 					     CefProcessId source_process,
@@ -2280,7 +2393,36 @@ bool ClientHandler::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
 	strFilterName = (LPCWSTR)strName.c_str();
 	strFilterName.TrimLeft();
 	strFilterName.TrimRight();
-	if (strFilterName == _T("SET_PID"))
+	if (strFilterName == _T(CHRONOS_EXT_MSG_DLG_LOGIN) || strFilterName == _T(CHRONOS_EXT_MSG_DLG_PWCHANGE))
+	{
+		CefRefPtr<CefListValue> args = message->GetArgumentList();
+		if (!frame || args->GetSize() < 1 || args->GetType(0) != VTYPE_INT)
+			return true;
+		ChronosExtDialogRequest* request = new ChronosExtDialogRequest();
+		request->frame = frame;
+		request->requestId = args->GetInt(0);
+		request->name = strFilterName;
+		for (size_t i = 1; i < args->GetSize() && i <= _countof(request->args); i++)
+		{
+			request->args[i - 1] = (LPCWSTR)args->GetString(i).c_str();
+		}
+		if (!AfxBeginThread(ChronosExtDialogThread, request))
+		{
+			delete request;
+			SendChronosExtResult(frame, args->GetInt(0), false, CefString());
+		}
+		return true;
+	}
+	if (strFilterName == _T(CHRONOS_EXT_MSG_APP_ACTIVE))
+	{
+		CefRefPtr<CefListValue> args = message->GetArgumentList();
+		CString strParentWnd((LPCWSTR)args->GetString(0).c_str());
+		HWND hWnd = GetChronosExtParentWnd(strParentWnd);
+		if (hWnd)
+			::PostMessage(hWnd, WM_COMMAND, WM_ACTIVE_FRM, 0);
+		return true;
+	}
+	if (strFilterName == _T(CHRONOS_MSG_SET_PID))
 	{
 		CefRefPtr<CefListValue> args = message->GetArgumentList();
 		if (args->GetType(0) == VTYPE_INT)
@@ -2554,169 +2696,5 @@ bool ClientHandler::IsAllowedPopup(CefString url) {
 	return iAction == TF_ALLOW;
 }
 
-bool MyV8Handler::Execute(const CefString& name,
-			  CefRefPtr<CefV8Value> object,
-			  const CefV8ValueList& arguments,
-			  CefRefPtr<CefV8Value>& retval,
-			  CefString& exception)
-{
-	size_t iArgSize = 0;
-	iArgSize = arguments.size();
-	CString strFmt;
-	if (name == "ChronosExt_DlgLogin")
-	{
-		if (iArgSize == 3 && arguments[0]->IsString() && arguments[1]->IsString() && arguments[2]->IsString())
-		{
-			CString strText((LPCWSTR)arguments[0]->GetStringValue().c_str());
-			CString strCaption((LPCWSTR)arguments[1]->GetStringValue().c_str());
-			CString strChronosExtParentWnd((LPCWSTR)arguments[2]->GetStringValue().c_str());
-			CWnd* pWnd = NULL;
-			HWND hW = 0;
-			if (!strChronosExtParentWnd.IsEmpty())
-			{
-				hW = (HWND)_ttoll(strChronosExtParentWnd);
-				pWnd = CWnd::FromHandle(hW);
-			}
-			if (!theApp.IsWnd(pWnd))
-				pWnd = CWnd::GetForegroundWindow();
-			if (!theApp.IsWnd(pWnd))
-				pWnd = CWnd::GetActiveWindow();
-
-			CDlgAuth Dlg(pWnd);
-			CString strID;
-			CString strPW;
-			Dlg.m_strMsgTxt = strText;
-			Dlg.m_strCaption = strCaption;
-			INT_PTR iResult = Dlg.DoModal();
-			if (iResult == IDOK)
-			{
-				strID = Dlg.m_strID;
-				strPW = Dlg.m_strPW;
-				strID.Replace(_T("\\"), _T("\\\\"));
-				strID.Replace(_T("\""), _T("\\\""));
-				strID.Replace(_T("/"), _T("\\/"));
-
-				strPW.Replace(_T("\\"), _T("\\\\"));
-				strPW.Replace(_T("\""), _T("\\\""));
-				strPW.Replace(_T("/"), _T("\\/"));
-
-				strFmt.Format(_T("{\"username\": \"%s\",\"password\": \"%s\"}"), (LPCTSTR)strID, (LPCTSTR)strPW);
-				retval = CefV8Value::CreateString(strFmt.GetString());
-				if (pWnd)
-				{
-					pWnd->PostMessage(WM_COMMAND, WM_ACTIVE_FRM, 0);
-				}
-				return true;
-			}
-			else
-				return false;
-		}
-		else
-		{
-			CString exceptionMsg;
-			exceptionMsg.LoadString(ID_ERROR_MISMATCHED_PARAMETER);
-			exception = CefString(exceptionMsg);
-			return false;
-		}
-		return false;
-	}
-	else if (name == "ChronosExt_DlgPWChange")
-	{
-		if (iArgSize == 4 && arguments[0]->IsString() && arguments[1]->IsString() && arguments[2]->IsString() && arguments[3]->IsString())
-		{
-			CString strID((LPCWSTR)arguments[0]->GetStringValue().c_str());
-			CString strText((LPCWSTR)arguments[1]->GetStringValue().c_str());
-			CString strCaption((LPCWSTR)arguments[2]->GetStringValue().c_str());
-			CString strChronosExtParentWnd((LPCWSTR)arguments[3]->GetStringValue().c_str());
-			CWnd* pWnd = NULL;
-			HWND hW = 0;
-			if (!strChronosExtParentWnd.IsEmpty())
-			{
-				hW = (HWND)_ttoll(strChronosExtParentWnd);
-				pWnd = CWnd::FromHandle(hW);
-			}
-			if (!theApp.IsWnd(pWnd))
-				pWnd = CWnd::GetForegroundWindow();
-			if (!theApp.IsWnd(pWnd))
-				pWnd = CWnd::GetActiveWindow();
-
-			CDlgAuthPWC Dlg(pWnd);
-			CString strPW_Current;
-			CString strPW_New;
-			//CString strPW_New2;
-
-			Dlg.m_strID = strID;
-			Dlg.m_strMsgTxt = strText;
-			Dlg.m_strCaption = strCaption;
-			INT_PTR iResult = Dlg.DoModal();
-			if (iResult == IDOK)
-			{
-				strPW_Current = Dlg.m_strPW_Current;
-				strPW_New = Dlg.m_strPW_NEW;
-				//strPW_New2 = Dlg.m_strPW_NEW2;
-
-				strID.Replace(_T("\\"), _T("\\\\"));
-				strID.Replace(_T("\""), _T("\\\""));
-				strID.Replace(_T("/"), _T("\\/"));
-
-				strPW_Current.Replace(_T("\\"), _T("\\\\"));
-				strPW_Current.Replace(_T("\""), _T("\\\""));
-				strPW_Current.Replace(_T("/"), _T("\\/"));
-
-				strPW_New.Replace(_T("\\"), _T("\\\\"));
-				strPW_New.Replace(_T("\""), _T("\\\""));
-				strPW_New.Replace(_T("/"), _T("\\/"));
-
-				//strPW_New2.Replace(_T("\\"), _T("\\\\"));
-				//strPW_New2.Replace(_T("\""), _T("\\\""));
-				//strPW_New2.Replace(_T("/"), _T("\\/"));
-
-				strFmt.Format(_T("{\"username\": \"%s\",\"current_password\": \"%s\",\"new_password\": \"%s\"}"), (LPCTSTR)strID, (LPCTSTR)strPW_Current, (LPCTSTR)strPW_New);
-				retval = CefV8Value::CreateString(strFmt.GetString());
-				if (pWnd)
-				{
-					pWnd->PostMessage(WM_COMMAND, WM_ACTIVE_FRM, 0);
-				}
-				return true;
-			}
-			else
-				return false;
-		}
-		else
-		{
-			CString exceptionMsg;
-			exceptionMsg.LoadString(ID_ERROR_MISMATCHED_PARAMETER);
-			exception = CefString(exceptionMsg);
-			return false;
-		}
-		return false;
-	}
-	else if (name == "ChronosExt_AppActive")
-	{
-		if (iArgSize == 1 && arguments[0]->IsString())
-		{
-			CString strChronosExtParentWnd((LPCWSTR)arguments[0]->GetStringValue().c_str());
-			CWnd* pWnd = NULL;
-			HWND hW = 0;
-			if (!strChronosExtParentWnd.IsEmpty())
-			{
-				hW = (HWND)_ttoll(strChronosExtParentWnd);
-				pWnd = CWnd::FromHandle(hW);
-			}
-			if (!theApp.IsWnd(pWnd))
-				pWnd = CWnd::GetForegroundWindow();
-			if (!theApp.IsWnd(pWnd))
-				pWnd = CWnd::GetActiveWindow();
-			if (pWnd)
-			{
-				pWnd->PostMessage(WM_COMMAND, WM_ACTIVE_FRM, 0);
-			}
-			return true;
-		}
-		return false;
-	}
-	// Function does not exist.
-	return false;
-}
 //#pragma warning(disable : 26812)
 #pragma warning(pop)

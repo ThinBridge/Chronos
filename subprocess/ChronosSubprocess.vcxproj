@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ChronosN.dll: the client DLL loaded by CEF's bootstrap.exe (ChronosN.exe) in
+  every process. It handles the sub-processes (renderer, GPU, utility...) and
+  loads ChronosApp.dll (Sazabi.vcxproj in the parent folder) in the browser process.
+  Keep it free of MFC and of static dependencies on user32/gdi32, since
+  sandboxed sub-processes cannot use them.
+-->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="D64_CSG|Win32">
+      <Configuration>D64_CSG</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="R64_CSG|Win32">
+      <Configuration>R64_CSG</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{5B0E6C1F-7C8D-4E5A-9B0C-3E2D1F4A6B71}</ProjectGuid>
+    <RootNamespace>ChronosSubprocess</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseOfMfc>false</UseOfMfc>
+    <CharacterSet>Unicode</CharacterSet>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='R64_CSG'" Label="Configuration">
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup Condition="'$(Configuration)'=='D64_CSG'">
+    <OutDir>$(ProjectDir)..\D32\</OutDir>
+    <IntDir>$(ProjectDir)..\SubprocessDebug\</IntDir>
+    <CefLibDir>$(ProjectDir)..\lib\</CefLibDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='R64_CSG'">
+    <OutDir>$(ProjectDir)..\R32\</OutDir>
+    <IntDir>$(ProjectDir)..\SubprocessRelease\</IntDir>
+    <CefLibDir>$(ProjectDir)..\rlib\</CefLibDir>
+  </PropertyGroup>
+  <PropertyGroup>
+    <TargetName>ChronosN</TargetName>
+    <LinkIncremental>false</LinkIncremental>
+    <CodeAnalysisRuleSet>Sazabi.ruleset</CodeAnalysisRuleSet>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;_WINDOWS;NOMINMAX;WIN32_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>$(CefLibDir)libcef.lib;$(CefLibDir)libcef_dll_wrapper.lib;delayimp.lib;kernel32.lib;user32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- user32.dll is used only on an error path of the browser process. -->
+      <DelayLoadDLLs>user32.dll</DelayLoadDLLs>
+      <LargeAddressAware>true</LargeAddressAware>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='D64_CSG'">
+    <ClCompile>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <Optimization>Disabled</Optimization>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='R64_CSG'">
+    <ClCompile>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="renderer_app.cpp" />
+    <ClCompile Include="subprocess_main.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\chronos_ext_messages.h" />
+    <ClInclude Include="cef_headers.h" />
+    <ClInclude Include="renderer_app.h" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

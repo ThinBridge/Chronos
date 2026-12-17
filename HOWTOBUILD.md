@@ -21,6 +21,37 @@ Chronosの開発の手引き
  4. 構成を「R64_CSG」（リリース版）または「D64_CSG」（デバッグ版）から選択する。
  5. メニューから「Local Windows Debugger」を実行する。
 
+## 実行ファイルの構成（CEFサンドボックス）
+
+CEF 138以降、Windowsのサンドボックスは CEF 付属の `bootstrap.exe` が提供します。
+`bootstrap.exe` は自身と同じ名前のDLL（`ChronosN.exe` なら `ChronosN.dll`）を読み込み、
+ブラウザプロセスとすべてのサブプロセス（レンダラー、GPUなど）で `RunWinMain()` を呼び出します。
+このため、ChronosはビルドするとD32/R32に以下のファイルを生成します。
+
+ * `ChronosN.exe`: `bootstrap.exe` のコピー。ビルド後処理（`tools/setup-bootstrap-exe.ps1`）で
+   Chronosのアイコン・バージョン情報・マニフェストに差し替えている。
+ * `ChronosN.dll`: `subprocess/ChronosSubprocess.vcxproj`。サブプロセスを処理し、
+   ブラウザプロセスでのみ `ChronosApp.dll` を読み込む。サンドボックス内ではuser32/gdi32などが
+   使えないため、MFCに依存させないこと。
+ * `ChronosApp.dll`: `Sazabi.vcxproj`。Chronos本体（MFCアプリケーション）。
+
+`ChronosN.exe` を別名で配置する場合は、DLLも同じ名前で配置する必要があります
+（例: `Chronos.exe` と `Chronos.dll`）。`ChronosApp.dll` は共通です。
+また、配置先フォルダには「ALL RESTRICTED APPLICATION PACKAGES」（`S-1-15-2-2`）に
+読み取りと実行の権限が必要です（`C:\Program Files` 配下は既定で付与されています）。
+
+### JavaScript拡張関数（ChronosExt_*）
+
+レンダラーはサンドボックス内で動作するため、ダイアログはブラウザプロセスで表示します。
+このため `ChronosExt_DlgLogin` と `ChronosExt_DlgPWChange` は `Promise` を返します。
+OKの場合は入力値のJSON文字列で、キャンセルの場合は `undefined` で解決されます。
+
+```js
+ChronosExt_DlgLogin(text, caption, ChronosExtParentWnd).then(function (json) {
+  if (json) { var data = JSON.parse(json); }
+});
+```
+
 ## Chromiumのバージョンの更新手順
 
  1. `setup-cef.bat`に記載されている`CEFVER`を更新する。

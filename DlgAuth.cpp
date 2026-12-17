@@ -11,6 +11,7 @@ CDlgAuth::CDlgAuth(CWnd* pParent /*=NULL*/)
 	m_pWnd = NULL;
 	m_pWnd = pParent;
 	m_hStopWnd = NULL;
+	m_bPumpCefMessageLoop = TRUE;
 	memset(&m_wndClass, 0x00, sizeof(WNDCLASSEX));
 }
 
@@ -137,7 +138,7 @@ int CDlgAuth::RunModalLoop(DWORD dwFlags)
 	for (;;)
 	{
 		//SZB
-		if (theApp.m_bCEFInitialized)
+		if (theApp.m_bCEFInitialized && m_bPumpCefMessageLoop)
 			CefRunMessageLoop();
 
 		ASSERT(ContinueModal());
@@ -147,7 +148,7 @@ int CDlgAuth::RunModalLoop(DWORD dwFlags)
 		{
 			ASSERT(ContinueModal());
 			//SZB
-			if (theApp.m_bCEFInitialized)
+			if (theApp.m_bCEFInitialized && m_bPumpCefMessageLoop)
 				CefRunMessageLoop();
 
 			if (bShowIdle)
@@ -171,7 +172,7 @@ int CDlgAuth::RunModalLoop(DWORD dwFlags)
 		do
 		{
 			//SZB
-			if (theApp.m_bCEFInitialized)
+			if (theApp.m_bCEFInitialized && m_bPumpCefMessageLoop)
 				CefRunMessageLoop();
 
 			ASSERT(ContinueModal());
