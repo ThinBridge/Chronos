@@ -307,6 +307,16 @@ Chronos の設定の読み込み（`AppSettings::LoadDataFromFile`）と保存�
 ネットワークの検証は、ケイパビリティの組み合わせを変えて、デバッグ版の Chronos で URL を開いて行った。
 クリップボードと外部プロセスの起動は、同じ API を呼ぶ小さな調査用 exe を AppContainer の中で動かして確かめた。
 
+## 分離の検査（ACProbe）
+
+[ACProbe](ACProbe/README.md) で、AppContainer の中からコマンドの実行、ユーザーのファイルの読み書き、自動起動の登録、ローカルホストへの接続、ほかのプロセスへの干渉などを試し、OS が止めていることを確かめられます。外でも同じ検査を実行して比べます。
+
+```powershell
+.\AppContainerLauncher\ACProbe\run-probe.ps1
+```
+
+2026-12-17 の結果は、ケイパビリティありとなしのどちらも、判定した 23 件がすべて期待どおりでした。
+
 ## まだ確かめていないこと
 
 * イントラネットのサイト（`privateNetworkClientServer`）。検証した環境には、接続先にできる別のホストがなかった。

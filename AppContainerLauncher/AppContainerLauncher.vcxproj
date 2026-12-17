@@ -85,6 +85,9 @@
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ResourceCompile Include="AppContainerLauncher.rc" />
+  </ItemGroup>
+  <ItemGroup>
     <None Include="ChronosAC.ini">
       <DeploymentContent>true</DeploymentContent>
     </None>

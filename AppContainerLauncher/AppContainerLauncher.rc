@@ -1,0 +1,6 @@
+// AppContainerLauncher.rc - resources of Chronos.exe (AppContainer launcher)
+//
+// Use the same application icon as ChronosN.exe (IDR_MAINFRAME in Sazabi.rc).
+// The icon with the lowest ID is shown by Explorer, so keep it as ID 1.
+
+1 ICON "..\\res\\Sazabi.ico"
