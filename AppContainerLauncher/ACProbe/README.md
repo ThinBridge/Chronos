@@ -34,15 +34,13 @@ AppContainer の制限は、プロセスのトークン（AppContainer の SID �
 
 ```
 Chronos.exe（ランチャー）→ ChronosN.exe（AppContainer の中）
-  → https://example.com/acprobe を開く
-  → リダイレクトのスクリプトが "Custom" を返す
-  → DBLC.exe -Custom /Path:"…\ACProbe.exe" "https://example.com/acprobe"
+  → 起動時に実行するプログラム（StartUpProgram）として CreateProcess
   → ACProbe.exe（同じ AppContainer の中）
 ```
 
-* 指定したフォルダー（`ChronosN.exe` があるところ）に、`DBLC.exe`、`ChronosDefault.conf`（`EnableURLRedirect=1`、`RedirectMsgTimeout=0`、`CustomBrowser=`）、`RedirectFilterScriptDefault.conf` を一時的に置き、終わったら消します。同じ名前のファイルが既にある場合は、上書きせずに止まります。
-* `DBLC.exe` は、既定ではリポジトリの `SourceFiles\DBLC.exe` を使います（`-Dblc` で変えられる）。
-* DBLC.exe は URL しか渡さないので、ACProbe の引数は、ACProbe.exe と同じフォルダーの `ACProbe.args`（1 行に 1 つ）で渡します。
+* 指定したフォルダー（`ChronosN.exe` があるところ）に、`StartUpProgram=` と `StartUpProgramArguments=` だけを書いた `ChronosDefault.conf` を一時的に置き、終わったら消します。同じ名前のファイルが既にある場合は、上書きせずに止まります。
+* DBLC.exe やリダイレクトの設定は使いません。
+* ACProbe の引数は、ACProbe.exe と同じフォルダーの `ACProbe.args`（1 行に 1 つ）で渡します。設定ファイルに長い引数を書かないためです。
 * 結果がそろったら（最大 `-TimeoutSeconds` 秒）、この検査で起動した Chronos を終了します。
 
 | 引数 | 既定値 | 内容 |
@@ -54,7 +52,6 @@ Chronos.exe（ランチャー）→ ChronosN.exe（AppContainer の中）
 | `-OutDir` | `results\<日時>` | 結果の出力先 |
 | `-KeepProfile` | なし | 検査用の AppContainer のプロファイルと許可を消さずに残す |
 | `-ViaChronos` | なし | `ChronosN.exe` があるフォルダー。指定すると、実行中の Chronos から ACProbe を起動する |
-| `-Dblc` | `SourceFiles\DBLC.exe` | `-ViaChronos` で使う DBLC.exe |
 | `-TimeoutSeconds` | 180 | `-ViaChronos` で、結果がそろうまで待つ時間 |
 
 ## 検査の内容
@@ -110,7 +107,7 @@ Chronos.exe（ランチャー）→ ChronosN.exe（AppContainer の中）
 * ローカルホストへの接続（N-2）は、拒否のエラーではなく、応答なし（タイムアウト）で失敗する。
 * クリップボード、画面のキャプチャ、キーボードの低レベルフックの登録は、中からもできた。X-3 は登録ができることだけを確かめ、外の入力が実際に届くかは確かめていない。
 * 1 回だけ、P-3 の `cmd.exe` の起動で止まった（再現しなかった）。これを受けて、見張り役のスレッドを入れた。
-* Chronos から起動した場合も、ランチャーから直接起動した場合と結果は同じだった。ACProbe のコマンドラインは `"…\ACProbe.exe" "https://example.com/acprobe"` で、DBLC.exe がカスタムブラウザーを起動するときの形だった。親の DBLC.exe は ACProbe を起動するとすぐに終わるので、T-2 では「already exited」になる。
+* Chronos から起動した場合も、ランチャーから直接起動した場合と結果は同じだった。T-2 では、ACProbe の親は `ChronosN.exe [AppContainer]` で、その親（外のランチャー）は箱の中からは開けなかった（error 5）。
 * Chronos の名前による起動の禁止（`cmd.exe` などのリスト）は、ACProbe には効かない。ACProbe の中から `cmd.exe` を起動することもでき（P-1）、それでも箱の中にとどまる（P-2、P-3）。名前による禁止ではなく、AppContainer が守っていることが分かる。
 
 ## 分からないこと

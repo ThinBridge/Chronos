@@ -138,8 +138,8 @@ DWORD ParentPid(HANDLE process)
 	return static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(pbi.Reserved3));
 }
 
-// T-2: which processes started this one (for example DBLC.exe <- ChronosN.exe
-// when Chronos opened ACProbe through a redirect).
+// T-2: which processes started this one (for example ChronosN.exe when Chronos
+// started ACProbe as its StartUpProgram).
 void ProbeParents()
 {
 	std::wstring chain;
@@ -619,7 +619,7 @@ std::vector<std::wstring> Args(int argc, wchar_t** argv, const wchar_t* name)
 
 } // namespace
 
-// When started with no --options (for example by DBLC.exe with only a URL),
+// When started with no --options (for example by Chronos as its StartUpProgram),
 // read the options from ACProbe.args next to the exe, one per line.
 std::vector<std::wstring> g_fileArgs;
 std::vector<wchar_t*> g_argv;

@@ -17,10 +17,10 @@
   .\run-probe.ps1 -ViaChronos ..\..\R32
 
   -ViaChronos を付けると、ACProbe.exe をランチャーから直接ではなく、AppContainer の中で
-  動いている Chronos から起動する。Chronos のリダイレクト機能（RedirectFilterScript で
-  "Custom" を返す）で https://example.com/acprobe を CustomBrowser に回し、
-  DBLC.exe -Custom /Path: 経由で ACProbe.exe を起動させる。指定したフォルダー
-  （ChronosN.exe があるところ）に DBLC.exe と設定ファイルを一時的に置き、終わったら消す。
+  動いている Chronos から起動する。Chronos の「起動時に実行するプログラム」
+  （StartUpProgram）に ACProbe.exe を指定し、Chronos 自身に CreateProcess させる。
+  指定したフォルダー（ChronosN.exe があるところ）に ChronosDefault.conf を一時的に置き、
+  終わったら消す。
 #>
 [CmdletBinding()]
 param(
@@ -32,7 +32,6 @@ param(
     [string]$OutDir = (Join-Path $PSScriptRoot ('results\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [switch]$KeepProfile,
     [string]$ViaChronos,
-    [string]$Dblc = (Join-Path $PSScriptRoot '..\..\..\SourceFiles\DBLC.exe'),
     [int]$TimeoutSeconds = 180
 )
 
@@ -111,24 +110,19 @@ try {
         $chronosExe = Join-Path $chronosDir 'ChronosN.exe'
         if (-not (Test-Path $chronosExe)) { throw "ChronosN.exe が見つからない：$chronosDir" }
 
-        # ACProbe.exe は専用のフォルダーに置き、引数は ACProbe.args で渡す（DBLC.exe は URL しか渡さない）
+        # ACProbe.exe は専用のフォルダーに置き、引数は ACProbe.args で渡す（設定ファイルに長い引数を書かないため）
         $probeDir = Join-Path $OutDir 'probe'
         New-Item -ItemType Directory -Force $probeDir | Out-Null
         Copy-Item $Probe $probeDir
         @("--out=$insideTsv") + $probeArgs | Set-Content -Path (Join-Path $probeDir 'ACProbe.args') -Encoding utf8
 
-        # Chronos のフォルダーに、DBLC.exe とリダイレクトの設定を一時的に置く（既にあるものは上書きしない）
-        $files = [ordered]@{
-            'DBLC.exe' = $null
-            'ChronosDefault.conf' = "EnableURLRedirect=1`r`nRedirectMsgTimeout=0`r`nCustomBrowser=$probeDir\ACProbe.exe`r`n"
-            'RedirectFilterScriptDefault.conf' = "Function OnRedirect()`r`n  IF InStr(TB_Global_URL,`"https://example.com/acprobe`") = 1 Then`r`n    OnRedirect=`"Custom`"`r`n  End IF`r`nEnd Function`r`n"
-        }
-        foreach ($name in $files.Keys) {
-            $dest = Join-Path $chronosDir $name
-            if (Test-Path $dest) { throw "既にあるので上書きしない：$dest" }
-            if ($null -eq $files[$name]) { Copy-Item (Resolve-Path $Dblc).Path $dest } else { Set-Content -Path $dest -Value $files[$name] -Encoding ascii -NoNewline }
-            $placed += $dest
-        }
+        # Chronos のフォルダーに、起動時に ACProbe.exe を実行する設定を一時的に置く（既にあれば上書きしない）
+        # Chronos は CreateProcess(StartUpProgram, StartUpProgramArguments) で起動する。引数の先頭は
+        # argv[0] として扱われるので、ACProbe.exe の名前だけを渡す（残りは ACProbe.args から読む）。
+        $conf = Join-Path $chronosDir 'ChronosDefault.conf'
+        if (Test-Path $conf) { throw "既にあるので上書きしない：$conf" }
+        Set-Content -Path $conf -Value "StartUpProgram=$probeDir\ACProbe.exe`r`nStartUpProgramArguments=ACProbe.exe`r`n" -Encoding ascii -NoNewline
+        $placed += $conf
 
         @"
 [Launcher]
@@ -143,9 +137,9 @@ Modify=$modifyDir
 Modify=$resultDir
 "@ | Set-Content -Path $ini -Encoding ascii
 
-        Write-Host '== AppContainer の中の Chronos から実行（リダイレクト → DBLC.exe → ACProbe.exe）'
+        Write-Host '== AppContainer の中の Chronos から実行（起動時に実行するプログラム）'
         $start = Get-Date
-        & $Launcher "/ac:config=$ini" 'https://example.com/acprobe' | Out-File (Join-Path $OutDir 'launcher.log') -Encoding utf8
+        & $Launcher "/ac:config=$ini" 'about:blank' | Out-File (Join-Path $OutDir 'launcher.log') -Encoding utf8
         $deadline = $start.AddSeconds($TimeoutSeconds)
         while ((Get-Date) -lt $deadline) {
             if ((Test-Path $insideTsv) -and (Select-String -Path $insideTsv -Pattern '^(DONE|WATCHDOG)\t' -Quiet -ErrorAction SilentlyContinue)) { break }
@@ -278,7 +272,7 @@ $md = New-Object System.Text.StringBuilder
 [void]$md.AppendLine("* 実行日時：$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
 [void]$md.AppendLine("* OS：$((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version)")
 [void]$md.AppendLine("* AppContainer：``$ContainerName``、ケイパビリティ：``$Capabilities``")
-[void]$md.AppendLine("* 起動の経路：$(if ($ViaChronos) { 'AppContainer の中の Chronos から（リダイレクト → DBLC.exe → ACProbe.exe）' } else { 'ランチャーから直接' })")
+[void]$md.AppendLine("* 起動の経路：$(if ($ViaChronos) { 'AppContainer の中の Chronos から（StartUpProgram）' } else { 'ランチャーから直接' })")
 if ($inside['T-2']) { [void]$md.AppendLine("* 中の ACProbe の親：$($inside['T-2'].Detail)") }
 [void]$md.AppendLine("* 判定：OK $okCount 件、NG $($ng.Count) 件")
 foreach ($side in @(@{ Name = '中'; Map = $inside }, @{ Name = '外'; Map = $outside })) {
