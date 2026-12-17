@@ -51,8 +51,8 @@
     <TargetName>ChronosApp</TargetName>
     <CodeAnalysisRuleSet>Sazabi.ruleset</CodeAnalysisRuleSet>
     <!-- ChronosApp.dll is loaded by ChronosN.exe (CEF bootstrap.exe) via ChronosN.dll. -->
-    <LocalDebuggerCommand>$(ProjectDir)$(OutDir)ChronosN.exe</LocalDebuggerCommand>
-    <LocalDebuggerWorkingDirectory>$(ProjectDir)$(OutDir)</LocalDebuggerWorkingDirectory>
+    <LocalDebuggerCommand>$([System.IO.Path]::GetFullPath('$(ProjectDir)$(OutDir)'))ChronosN.exe</LocalDebuggerCommand>
+    <LocalDebuggerWorkingDirectory>$([System.IO.Path]::GetFullPath('$(ProjectDir)$(OutDir)'))</LocalDebuggerWorkingDirectory>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='D64_CSG|Win32'">
@@ -62,8 +62,8 @@
     <TargetName>ChronosApp</TargetName>
     <CodeAnalysisRuleSet>Sazabi.ruleset</CodeAnalysisRuleSet>
     <!-- ChronosApp.dll is loaded by ChronosN.exe (CEF bootstrap.exe) via ChronosN.dll. -->
-    <LocalDebuggerCommand>$(ProjectDir)$(OutDir)ChronosN.exe</LocalDebuggerCommand>
-    <LocalDebuggerWorkingDirectory>$(ProjectDir)$(OutDir)</LocalDebuggerWorkingDirectory>
+    <LocalDebuggerCommand>$([System.IO.Path]::GetFullPath('$(ProjectDir)$(OutDir)'))ChronosN.exe</LocalDebuggerCommand>
+    <LocalDebuggerWorkingDirectory>$([System.IO.Path]::GetFullPath('$(ProjectDir)$(OutDir)'))</LocalDebuggerWorkingDirectory>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='R64_CSG|Win32'">
