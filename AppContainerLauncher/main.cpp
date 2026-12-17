@@ -1,6 +1,9 @@
-// ChronosAC.exe - AppContainer launcher sample for Chronos
+// Chronos.exe - AppContainer launcher for Chronos
 //
-// Chronos.exe / ChronosN.exe を AppContainer の中で起動するための検証用ランチャー。
+// ChronosN.exe を AppContainer の中で起動するランチャー。
+// ThinApp 版の Chronos.exe（パッケージ）と同じ位置づけで、ChronosN.exe と同じフォルダに置く。
+// AppContainer の外で直接起動された ChronosN.exe は、同じフォルダの Chronos.exe を起動するので、
+// どちらから起動しても AppContainer の中で動く。
 //
 //   1. AppContainer プロファイルを作成する（既にあれば SID を取得するだけ）
 //   2. 設定ファイルに書かれたフォルダへ、この AppContainer SID のアクセス許可を付与する
@@ -8,7 +11,7 @@
 //   4. 起動したプロセスのトークンが AppContainer になっているかを確認して表示する
 //
 // 使い方:
-//   ChronosAC.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [Chronos への引数...]
+//   Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [Chronos への引数...]
 //
 //   /ac: で始まる引数はランチャー自身のオプション。それ以降の引数は加工せずにそのままターゲットへ渡す。
 //
@@ -39,6 +42,7 @@
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "user32.lib")
 
 namespace
 {
@@ -47,6 +51,35 @@ namespace
 // Logging
 // ---------------------------------------------------------------------------
 
+// GUI アプリなので、標準出力は次の場合だけ使う。
+//   * 標準出力がファイルやパイプにリダイレクトされている
+//   * コンソールから起動され、親のコンソールに接続できた
+// それ以外（エクスプローラーや ChronosN.exe からの起動）では、OutputDebugString にだけ出力する。
+// エラーは、出力がリダイレクトされている場合を除き、メッセージボックスでも知らせる。
+bool g_hasOutput = false;
+bool g_redirected = false;
+std::wstring g_lastError;
+
+void SetupOutput()
+{
+	HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+	if (h && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN)
+	{
+		g_hasOutput = true;
+		g_redirected = true;
+		return;
+	}
+	if (AttachConsole(ATTACH_PARENT_PROCESS))
+	{
+		FILE* f = nullptr;
+		if (_wfreopen_s(&f, L"CONOUT$", L"w", stdout) == 0)
+		{
+			g_hasOutput = true;
+			fwprintf(stdout, L"\n");
+		}
+	}
+}
+
 void Log(const wchar_t* fmt, ...)
 {
 	wchar_t buf[2048];
@@ -54,8 +87,13 @@ void Log(const wchar_t* fmt, ...)
 	va_start(ap, fmt);
 	_vsnwprintf_s(buf, _countof(buf), _TRUNCATE, fmt, ap);
 	va_end(ap);
-	fwprintf(stdout, L"[ChronosAC] %s\n", buf);
-	fflush(stdout);
+	if (wcsncmp(buf, L"ERROR", 5) == 0)
+		g_lastError = buf;
+	if (g_hasOutput)
+	{
+		fwprintf(stdout, L"[ChronosAC] %s\n", buf);
+		fflush(stdout);
+	}
 	std::wstring dbg = L"[ChronosAC] ";
 	dbg += buf;
 	dbg += L"\n";
@@ -246,9 +284,9 @@ struct Config
 	std::wstring iniPath;
 	bool iniFound = false;
 
-	std::wstring containerName = L"Chronos.AppContainer.Sample";
-	std::wstring displayName = L"Chronos (AppContainer sample)";
-	std::wstring description = L"Chronos running inside an AppContainer (sample launcher)";
+	std::wstring containerName = L"Chronos.AppContainer";
+	std::wstring displayName = L"Chronos (AppContainer)";
+	std::wstring description = L"Chronos running inside an AppContainer";
 
 	std::wstring target;     // 起動する exe の絶対パス
 	std::wstring workingDir; // 作業フォルダー
@@ -616,6 +654,21 @@ int Launch(const Config& cfg, const wchar_t* passThroughArgs, bool forceWait)
 		return 1;
 	}
 
+	// ターゲットがランチャー自身だと、起動を繰り返してしまうので拒否する。
+	{
+		wchar_t self[MAX_PATH * 4] = {};
+		wchar_t selfFull[MAX_PATH * 4] = {};
+		wchar_t targetFull[MAX_PATH * 4] = {};
+		GetModuleFileNameW(nullptr, self, _countof(self));
+		GetFullPathNameW(self, _countof(selfFull), selfFull, nullptr);
+		GetFullPathNameW(cfg.target.c_str(), _countof(targetFull), targetFull, nullptr);
+		if (_wcsicmp(selfFull, targetFull) == 0)
+		{
+			Log(L"ERROR: target is the launcher itself: %s", cfg.target.c_str());
+			return 1;
+		}
+	}
+
 	PSID containerSid = CreateOrOpenAppContainer(cfg);
 	if (!containerSid)
 		return 1;
@@ -734,19 +787,21 @@ int Launch(const Config& cfg, const wchar_t* passThroughArgs, bool forceWait)
 
 void PrintUsage()
 {
-	fwprintf(stdout,
-		L"Usage: ChronosAC.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [arguments for Chronos...]\n"
-		L"  /ac:config=<ini>  Use the given ini file (default: ChronosAC.ini next to ChronosAC.exe)\n"
+	const wchar_t* usage =
+		L"Usage: Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [arguments for Chronos...]\n"
+		L"  /ac:config=<ini>  Use the given ini file (default: ChronosAC.ini next to Chronos.exe)\n"
 		L"  /ac:wait          Wait for the launched process and return its exit code\n"
 		L"  /ac:info          Show configuration and container information without launching\n"
 		L"  /ac:reset         Revoke granted ACLs and delete the AppContainer profile\n"
 		L"  /ac:help          Show this help\n"
-		L"Arguments that do not start with /ac: are passed to the target as is.\n");
+		L"Arguments that do not start with /ac: are passed to the target as is.\n";
+	if (g_hasOutput)
+		fwprintf(stdout, L"%s", usage);
+	else
+		MessageBoxW(nullptr, usage, L"Chronos", MB_OK | MB_ICONINFORMATION);
 }
 
-} // namespace
-
-int wmain(int argc, wchar_t** argv)
+int Run(int argc, wchar_t** argv)
 {
 	std::wstring iniPath = ModuleDir() + L"\\ChronosAC.ini";
 	bool optWait = false;
@@ -777,7 +832,8 @@ int wmain(int argc, wchar_t** argv)
 		else
 		{
 			Log(L"ERROR: unknown option: %s", a.c_str());
-			PrintUsage();
+			if (g_hasOutput)  // コンソールが無い場合は、エラーのメッセージボックスだけを出す
+				PrintUsage();
 			return 2;
 		}
 	}
@@ -801,4 +857,20 @@ int wmain(int argc, wchar_t** argv)
 
 	const wchar_t* passThrough = SkipArgs(GetCommandLineW(), 1 + launcherArgs);
 	return Launch(cfg, passThrough, optWait);
+}
+
+} // namespace
+
+// サブシステムは Windows（GUI）。エントリポイントは wmainCRTStartup（vcxproj で指定）。
+int wmain(int argc, wchar_t** argv)
+{
+	SetupOutput();
+	int rc = Run(argc, argv);
+	if (rc != 0 && !g_redirected && !g_lastError.empty())
+	{
+		std::wstring msg = L"Chronos を AppContainer の中で起動できませんでした。\n\n";
+		msg += g_lastError;
+		MessageBoxW(nullptr, msg.c_str(), L"Chronos", MB_OK | MB_ICONERROR);
+	}
+	return rc;
 }
