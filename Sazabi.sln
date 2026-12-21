@@ -5,6 +5,8 @@ VisualStudioVersion = 17.5.33530.505
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Sazabi", "Sazabi.vcxproj", "{83410426-0B15-352C-4BC5-CCD2A7EF1930}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "AppContainerLauncher", "AppContainerLauncher\AppContainerLauncher.vcxproj", "{6B0E5C4A-3E7D-4C1B-9A55-2F1D8C0A7E31}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		D64_CSG|Win32 = D64_CSG|Win32
@@ -19,6 +21,12 @@ Global
 		{83410426-0B15-352C-4BC5-CCD2A7EF1930}.R64_CSG|Win32.ActiveCfg = R64_CSG|Win32
 		{83410426-0B15-352C-4BC5-CCD2A7EF1930}.R64_CSG|Win32.Build.0 = R64_CSG|Win32
 		{83410426-0B15-352C-4BC5-CCD2A7EF1930}.R64_CSG|x64.ActiveCfg = R64_CSG|Win32
+		{6B0E5C4A-3E7D-4C1B-9A55-2F1D8C0A7E31}.D64_CSG|Win32.ActiveCfg = Debug|Win32
+		{6B0E5C4A-3E7D-4C1B-9A55-2F1D8C0A7E31}.D64_CSG|Win32.Build.0 = Debug|Win32
+		{6B0E5C4A-3E7D-4C1B-9A55-2F1D8C0A7E31}.D64_CSG|x64.ActiveCfg = Debug|Win32
+		{6B0E5C4A-3E7D-4C1B-9A55-2F1D8C0A7E31}.R64_CSG|Win32.ActiveCfg = Release|Win32
+		{6B0E5C4A-3E7D-4C1B-9A55-2F1D8C0A7E31}.R64_CSG|Win32.Build.0 = Release|Win32
+		{6B0E5C4A-3E7D-4C1B-9A55-2F1D8C0A7E31}.R64_CSG|x64.ActiveCfg = Release|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

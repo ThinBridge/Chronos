@@ -814,7 +814,7 @@ void CDlgSCEditor::OnBnClickedOk()
 void CDlgSCEditor::ReadText()
 {
 	_wsetlocale(LC_ALL, _T("jpn"));
-	CStdioFile file;
+	CChronosStdioFile file;
 	CString strText;
 	CString strData;
 	CString strLine;
@@ -837,7 +837,7 @@ void CDlgSCEditor::ReadText()
 void CDlgSCEditor::WriteText()
 {
 	_wsetlocale(LC_ALL, _T("jpn"));
-	CFile file;
+	CChronosStdioFile file;
 	CString strText;
 	m_Edit.GetWindowText(strText);
 
@@ -848,7 +848,7 @@ void CDlgSCEditor::WriteText()
 
 	CStringA strDataA;
 	strDataA = strData;
-	if (file.Open(m_strFilePath, CFile::modeCreate | CFile::modeWrite | CFile::shareDenyWrite))
+	if (file.Open(m_strFilePath, CFile::modeCreate | CFile::modeWrite | CFile::shareDenyWrite | CFile::typeBinary))
 	{
 		file.Write((LPCSTR)strDataA, strDataA.GetLength());
 		file.Close();

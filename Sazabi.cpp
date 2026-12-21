@@ -73,7 +73,8 @@ CSazabi theApp;
 BOOL CSazabi::InitFunc_ExecOnVOS()
 {
 	PROC_TIME(InitFunc_ExecOnVOS)
-	if (InVirtualEnvironment() == VE_NA && m_strExeFileName.CompareNoCase(_T("ChronosN.exe")) == 0)
+	// AppContainerの中で動いている場合は、ThinAppの代わりにAppContainerで隔離されているので、Chronos.exeを経由せずに起動を続ける。
+	if (InVirtualEnvironment() == VE_NA && !SBUtil::IsRunningInAppContainer() && m_strExeFileName.CompareNoCase(_T("ChronosN.exe")) == 0)
 	{
 		CString strChronosVirtAppPath;
 		strChronosVirtAppPath = m_strExeFolderPath;
@@ -2251,7 +2252,7 @@ void CSazabi::WriteDebugTraceDateTime(LPCTSTR msg, int iLogType)
 			    time.wMilliseconds, sDEBUG_LOG_TYPE[iLogType], msg);
 
 	_wsetlocale(LC_ALL, _T("jpn"));
-	CStdioFile stdFile;
+	CChronosStdioFile stdFile;
 	OutputDebugString(strWriteLine);
 	BOOL bFileWriteFlg = FALSE;
 	switch (m_AppSettings.GetAdvancedLogLevel())
