@@ -30,8 +30,10 @@
 #include <aclapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <tlhelp32.h>
 #include <objbase.h>
 
+#include <clocale>
 #include <cstdio>
 #include <cwchar>
 #include <string>
@@ -59,9 +61,18 @@ namespace
 bool g_hasOutput = false;
 bool g_redirected = false;
 std::wstring g_lastError;
+// メッセージボックスの 1 行目。起動以外の処理（/ac:reset）で失敗した場合に差し替える。
+std::wstring g_errorSummary = L"Chronos を AppContainer の中で起動できませんでした。";
+// エラーの原因の説明（ini のどのキーを直せばよいかなど）。空なら表示しない。
+std::wstring g_errorDetail;
+std::wstring g_iniPath;
+// 起動は続けられるが、設定どおりにならない問題。起動した後にまとめて 1 つのメッセージボックスで知らせる。
+std::vector<std::wstring> g_warnings;
 
 void SetupOutput()
 {
+	// 既定の "C" ロケールでは、fwprintf が日本語を含む行を出力できない
+	setlocale(LC_CTYPE, "");
 	HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
 	if (h && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN)
 	{
@@ -98,6 +109,21 @@ void Log(const wchar_t* fmt, ...)
 	dbg += buf;
 	dbg += L"\n";
 	OutputDebugStringW(dbg.c_str());
+}
+
+// ログ（英語）に警告を書き、メッセージボックスに出す説明（日本語）を登録する。
+void Warn(const std::wstring& log, const std::wstring& message)
+{
+	Log(L"WARN: %s", log.c_str());
+	g_warnings.push_back(message);
+}
+
+std::wstring WarningText()
+{
+	std::wstring text;
+	for (const auto& w : g_warnings)
+		text += L"\n・" + w;
+	return text;
 }
 
 std::wstring ErrorText(DWORD err)
@@ -283,6 +309,7 @@ struct Config
 {
 	std::wstring iniPath;
 	bool iniFound = false;
+	std::wstring iniEncoding;
 
 	std::wstring containerName = L"Chronos.AppContainer";
 	std::wstring displayName = L"Chronos (AppContainer)";
@@ -297,17 +324,209 @@ struct Config
 	std::vector<AccessEntry> access;
 };
 
-std::wstring IniString(const std::wstring& ini, const wchar_t* section, const wchar_t* key, const wchar_t* def)
+// ini ファイルの内容。
+// GetPrivateProfileString 系の API は UTF-8 に対応していない（BOM の無いファイルは ANSI コードページとして読む）
+// ため、自前で読み込む。書式の解釈は API に合わせている（同じセクションやキーが重複したら最初のものを使う）。
+struct IniFile
 {
-	std::vector<wchar_t> buf(32768);
-	GetPrivateProfileStringW(section, key, def, buf.data(), static_cast<DWORD>(buf.size()), ini.c_str());
-	return Trim(buf.data());
+	struct Section
+	{
+		std::wstring name;
+		std::vector<std::wstring> lines; // 空行とコメントを除いた行
+	};
+	std::vector<Section> sections;
+	std::vector<std::wstring> orphanLines; // 最初のセクションより前にある行
+	const wchar_t* encoding = L"";
+
+	const Section* Find(const wchar_t* name) const
+	{
+		for (const auto& sec : sections)
+			if (_wcsicmp(sec.name.c_str(), name) == 0)
+				return &sec;
+		return nullptr;
+	}
+};
+
+bool DecodeBytes(UINT codePage, DWORD flags, const char* data, size_t size, std::wstring& out)
+{
+	out.clear();
+	if (size == 0)
+		return true;
+	int n = MultiByteToWideChar(codePage, flags, data, static_cast<int>(size), nullptr, 0);
+	if (n <= 0)
+		return false;
+	out.resize(n);
+	return MultiByteToWideChar(codePage, flags, data, static_cast<int>(size), &out[0], n) == n;
 }
 
-bool IniBool(const std::wstring& ini, const wchar_t* section, const wchar_t* key, bool def)
+// 文字コードは次の順に判別する。
+//   1. BOM があれば、それに従う（UTF-8 / UTF-16 LE）
+//   2. UTF-8 として正しければ UTF-8（ASCII のみの場合を含む）
+//   3. それ以外は ANSI コードページ（日本語環境では Shift_JIS）
+bool LoadIni(const std::wstring& path, IniFile& ini)
+{
+	HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (h == INVALID_HANDLE_VALUE)
+	{
+		const std::wstring err = ErrorText(GetLastError());
+		Warn(L"cannot open the config file: " + err, L"設定ファイルを開けないため、既定値を使います。（" + err + L"）");
+		return false;
+	}
+	std::string bytes;
+	char chunk[4096];
+	DWORD got = 0;
+	BOOL ok;
+	while ((ok = ReadFile(h, chunk, sizeof(chunk), &got, nullptr)) != FALSE && got > 0)
+		bytes.append(chunk, got);
+	DWORD err = ok ? ERROR_SUCCESS : GetLastError();
+	CloseHandle(h);
+	if (!ok)
+	{
+		Warn(L"cannot read the config file: " + ErrorText(err),
+			L"設定ファイルを読み取れないため、既定値を使います。（" + ErrorText(err) + L"）");
+		return false;
+	}
+
+	std::wstring text;
+	if (bytes.compare(0, 2, "\xFF\xFE") == 0)
+	{
+		ini.encoding = L"UTF-16 LE";
+		text.resize((bytes.size() - 2) / sizeof(wchar_t));
+		if (!text.empty())
+			memcpy(&text[0], bytes.data() + 2, text.size() * sizeof(wchar_t));
+	}
+	else if (bytes.compare(0, 3, "\xEF\xBB\xBF") == 0)
+	{
+		ini.encoding = L"UTF-8 with BOM";
+		DecodeBytes(CP_UTF8, 0, bytes.data() + 3, bytes.size() - 3, text);
+	}
+	else if (DecodeBytes(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), bytes.size(), text))
+	{
+		ini.encoding = L"UTF-8";
+	}
+	else
+	{
+		ini.encoding = L"ANSI";
+		DecodeBytes(CP_ACP, 0, bytes.data(), bytes.size(), text);
+	}
+
+	size_t pos = 0;
+	while (pos < text.size())
+	{
+		size_t next = text.find_first_of(L"\r\n", pos);
+		if (next == std::wstring::npos)
+			next = text.size();
+		std::wstring line = Trim(text.substr(pos, next - pos));
+		pos = next + 1;
+		if (line.empty() || line[0] == L';')
+			continue;
+		if (line[0] == L'[')
+		{
+			size_t close = line.find(L']');
+			IniFile::Section sec;
+			sec.name = Trim(line.substr(1, close == std::wstring::npos ? std::wstring::npos : close - 1));
+			ini.sections.push_back(sec);
+		}
+		else if (!ini.sections.empty())
+		{
+			ini.sections.back().lines.push_back(line);
+		}
+		else
+		{
+			ini.orphanLines.push_back(line);
+		}
+	}
+	return true;
+}
+
+std::wstring IniString(const IniFile& ini, const wchar_t* section, const wchar_t* key, const wchar_t* def)
+{
+	const IniFile::Section* sec = ini.Find(section);
+	if (sec)
+	{
+		for (const auto& line : sec->lines)
+		{
+			size_t eq = line.find(L'=');
+			if (eq == std::wstring::npos || _wcsicmp(Trim(line.substr(0, eq)).c_str(), key) != 0)
+				continue;
+			std::wstring v = Trim(line.substr(eq + 1));
+			// 値全体を囲む引用符は外す（GetPrivateProfileString と同じ）
+			if (v.size() >= 2 && (v[0] == L'"' || v[0] == L'\'') && v.back() == v[0])
+				v = Trim(v.substr(1, v.size() - 2));
+			return v;
+		}
+	}
+	return def;
+}
+
+bool IniBool(const IniFile& ini, const wchar_t* section, const wchar_t* key, bool def)
 {
 	std::wstring v = IniString(ini, section, key, def ? L"1" : L"0");
-	return v == L"1" || _wcsicmp(v.c_str(), L"true") == 0 || _wcsicmp(v.c_str(), L"yes") == 0;
+	if (v == L"1" || _wcsicmp(v.c_str(), L"true") == 0 || _wcsicmp(v.c_str(), L"yes") == 0)
+		return true;
+	if (!v.empty() && v != L"0" && _wcsicmp(v.c_str(), L"false") != 0 && _wcsicmp(v.c_str(), L"no") != 0)
+		Warn(std::wstring(L"invalid value, treated as 0: ") + key + L"=" + v,
+			std::wstring(key) + L"= の値が正しくないため、0 として扱います：" + v);
+	return false;
+}
+
+// 読み飛ばされる記述（セクション名やキーの書き間違いなど）を警告する。
+// [Access] のキーは、LoadConfig で 1 行ずつ解釈するときに確認する。
+void CheckIni(const IniFile& ini)
+{
+	static const wchar_t* const launcherKeys[] = {
+		L"ContainerName", L"DisplayName", L"Description", L"Target", L"WorkingDir",
+		L"Capabilities", L"LessPrivileged", L"Wait", L"ChronosConfig",
+	};
+
+	for (const auto& line : ini.orphanLines)
+	{
+		if (line[0] != L'#')
+			Warn(L"line outside of any section, ignored: " + line, L"セクションの前にある行を無視しました：" + line);
+	}
+	for (const auto& sec : ini.sections)
+	{
+		const bool isLauncher = _wcsicmp(sec.name.c_str(), L"Launcher") == 0;
+		if (!isLauncher && _wcsicmp(sec.name.c_str(), L"Access") != 0)
+		{
+			Warn(L"unknown section, ignored: [" + sec.name + L"]",
+				L"知らないセクションを無視しました：[" + sec.name + L"]（使えるのは [Launcher] と [Access]）");
+			continue;
+		}
+		if (ini.Find(sec.name.c_str()) != &sec)
+		{
+			Warn(L"duplicate section, ignored: [" + sec.name + L"]",
+				L"同じセクションが複数あるため、2 つ目以降を無視しました：[" + sec.name + L"]");
+			continue;
+		}
+		if (!isLauncher)
+			continue;
+
+		std::vector<std::wstring> seen;
+		for (const auto& line : sec.lines)
+		{
+			if (line[0] == L'#')
+				continue;
+			const size_t eq = line.find(L'=');
+			const std::wstring key = Trim(line.substr(0, eq));
+			bool known = false;
+			for (const wchar_t* k : launcherKeys)
+				known = known || _wcsicmp(k, key.c_str()) == 0;
+			if (eq == std::wstring::npos || !known)
+			{
+				Warn(L"unknown line in [Launcher], ignored: " + line, L"[Launcher] の知らない記述を無視しました：" + line);
+				continue;
+			}
+			bool duplicate = false;
+			for (const auto& k : seen)
+				duplicate = duplicate || _wcsicmp(k.c_str(), key.c_str()) == 0;
+			if (duplicate)
+				Warn(L"duplicate key in [Launcher], ignored: " + line,
+					L"[Launcher] に同じキーが複数あるため、2 つ目以降を無視しました：" + line);
+			seen.push_back(key);
+		}
+	}
 }
 
 Config LoadConfig(const std::wstring& iniPath)
@@ -315,35 +534,41 @@ Config LoadConfig(const std::wstring& iniPath)
 	Config cfg;
 	cfg.iniPath = iniPath;
 	cfg.iniFound = PathFileExistsW(iniPath.c_str()) != FALSE;
+	IniFile ini;
+	if (cfg.iniFound && LoadIni(iniPath, ini))
+	{
+		cfg.iniEncoding = ini.encoding;
+		CheckIni(ini);
+	}
 
 	const std::wstring launcherDir = ModuleDir();
 	const std::wstring iniDir = DirOf(iniPath);
 
 	const wchar_t* S = L"Launcher";
-	cfg.containerName = IniString(iniPath, S, L"ContainerName", cfg.containerName.c_str());
-	cfg.displayName = IniString(iniPath, S, L"DisplayName", cfg.displayName.c_str());
-	cfg.description = IniString(iniPath, S, L"Description", cfg.description.c_str());
+	cfg.containerName = IniString(ini, S, L"ContainerName", cfg.containerName.c_str());
+	cfg.displayName = IniString(ini, S, L"DisplayName", cfg.displayName.c_str());
+	cfg.description = IniString(ini, S, L"Description", cfg.description.c_str());
 
-	std::wstring target = ExpandEnv(IniString(iniPath, S, L"Target", L"ChronosN.exe"));
+	std::wstring target = ExpandEnv(IniString(ini, S, L"Target", L"ChronosN.exe"));
 	target = ReplaceAllI(target, L"{LauncherDir}", launcherDir);
 	cfg.target = ResolvePath(target, iniDir);
 	const std::wstring targetDir = DirOf(cfg.target);
 
-	std::wstring wd = ExpandEnv(IniString(iniPath, S, L"WorkingDir", L"{TargetDir}"));
+	std::wstring wd = ExpandEnv(IniString(ini, S, L"WorkingDir", L"{TargetDir}"));
 	wd = ReplaceAllI(wd, L"{TargetDir}", targetDir);
 	wd = ReplaceAllI(wd, L"{LauncherDir}", launcherDir);
 	cfg.workingDir = ResolvePath(wd, iniDir);
 
-	cfg.capabilities = SplitList(IniString(iniPath, S, L"Capabilities", L"internetClient"));
-	cfg.lessPrivileged = IniBool(iniPath, S, L"LessPrivileged", false);
-	cfg.wait = IniBool(iniPath, S, L"Wait", false);
+	cfg.capabilities = SplitList(IniString(ini, S, L"Capabilities", L"internetClient"));
+	cfg.lessPrivileged = IniBool(ini, S, L"LessPrivileged", false);
+	cfg.wait = IniBool(ini, S, L"Wait", false);
 
 	// AppContainer の外にある設定ファイルを Chronos に読ませる。
 	// AppContainer の中では %LOCALAPPDATA% が振り替えられるため、何もしないと Chronos は
 	// Packages\<名前>\AC\Chronos\Chronos.conf を使い、外の設定を読まない。
 	// ここで指定したファイルには読み取りの許可だけを付ける。Chronos は読み込んだ設定を
 	// AppContainer の中の Chronos.conf に保存するので、指定したファイルは書き換えられない。
-	std::wstring chronosConfig = ExpandEnv(IniString(iniPath, S, L"ChronosConfig", L""));
+	std::wstring chronosConfig = ExpandEnv(IniString(ini, S, L"ChronosConfig", L""));
 	if (!chronosConfig.empty())
 	{
 		chronosConfig = ReplaceAllI(chronosConfig, L"{TargetDir}", targetDir);
@@ -356,31 +581,32 @@ Config LoadConfig(const std::wstring& iniPath)
 		}
 		else
 		{
-			Log(L"WARN: ChronosConfig not found, ignored: %s", chronosConfig.c_str());
+			Warn(L"ChronosConfig not found, ignored: " + chronosConfig,
+				L"ChronosConfig= のファイルが見つからないため、無視しました：" + chronosConfig);
 		}
 	}
 
 	// [Access] は同じキーを複数行書けるように、セクション全体を読む。
-	std::vector<wchar_t> sec(65536);
-	DWORD n = cfg.iniFound
-		? GetPrivateProfileSectionW(L"Access", sec.data(), static_cast<DWORD>(sec.size()), iniPath.c_str())
-		: 0;
-	if (n == 0 && !cfg.iniFound)
+	std::vector<std::wstring> accessLines;
+	if (const IniFile::Section* sec = ini.Find(L"Access"))
+		accessLines = sec->lines;
+	if (!cfg.iniFound)
 	{
 		// ini が無い場合の既定値。
 		// %LOCALAPPDATA% は AppContainer の中では Packages\<名前>\AC に振り替えられるため、
 		// Chronos のユーザーデータ用の許可は不要。
-		static const wchar_t defaults[] = L"Read={TargetDir}\0";
-		memcpy(sec.data(), defaults, sizeof(defaults));
+		accessLines.push_back(L"Read={TargetDir}");
 	}
-	for (const wchar_t* p = sec.data(); *p; p += wcslen(p) + 1)
+	for (const std::wstring& line : accessLines)
 	{
-		std::wstring line = Trim(p);
-		if (line.empty() || line[0] == L';' || line[0] == L'#')
+		if (line[0] == L'#')
 			continue;
 		size_t eq = line.find(L'=');
 		if (eq == std::wstring::npos)
+		{
+			Warn(L"unknown line in [Access], ignored: " + line, L"[Access] の知らない記述を無視しました：" + line);
 			continue;
+		}
 		std::wstring key = Trim(line.substr(0, eq));
 		std::wstring value = Trim(line.substr(eq + 1));
 		AccessEntry e;
@@ -390,7 +616,8 @@ Config LoadConfig(const std::wstring& iniPath)
 			e.mode = AccessMode::Modify;
 		else
 		{
-			Log(L"WARN: unknown key in [Access]: %s (use Read= or Modify=)", key.c_str());
+			Warn(L"unknown key in [Access]: " + key + L" (use Read= or Modify=)",
+				L"[Access] の知らないキーを無視しました：" + line + L"（使えるのは Read= と Modify=）");
 			continue;
 		}
 		e.rawPath = value;
@@ -428,11 +655,29 @@ PSID CreateOrOpenAppContainer(const Config& cfg)
 			return sid;
 		}
 	}
-	Log(L"ERROR: CreateAppContainerProfile failed: hr=0x%08lx", static_cast<unsigned long>(hr));
+	g_errorDetail = L"AppContainer のプロファイルを作成できません。\n"
+		L"ContainerName= の値を確認してください（使えない文字を含む、長すぎるなど）：" + cfg.containerName;
+	Log(L"ERROR: CreateAppContainerProfile failed: %s", ErrorText(static_cast<DWORD>(hr)).c_str());
 	return nullptr;
 }
 
 using DeriveCapabilitySidsFromNameFn = BOOL(WINAPI*)(LPCWSTR, PSID**, DWORD*, PSID**, DWORD*);
+
+// DeriveCapabilitySidsFromName は、存在しない名前でもエラーにせず、名前から計算した SID を返す。
+// そのままでは書き間違いに気付けないので、使われる見込みのある名前かどうかを調べる。
+bool IsKnownCapabilityName(const std::wstring& name)
+{
+	static const wchar_t* const names[] = {
+		L"internetClient", L"internetClientServer", L"privateNetworkClientServer",
+		L"enterpriseAuthentication", L"sharedUserCertificates", L"removableStorage",
+		L"documentsLibrary", L"picturesLibrary", L"videosLibrary", L"musicLibrary",
+		L"appointments", L"contacts", L"webcam", L"microphone", L"location", L"registryRead",
+	};
+	for (const wchar_t* n : names)
+		if (_wcsicmp(n, name.c_str()) == 0)
+			return true;
+	return StartsWithI(name, L"lpac"); // lpacCom など、LPAC 用のケイパビリティ
+}
 
 // ケイパビリティ名（internetClient など）または SID 文字列（S-1-15-3-...）を SID に変換する。
 // 戻り値の SID は LocalFree で解放する。
@@ -443,7 +688,8 @@ PSID CapabilityToSid(const std::wstring& name)
 		PSID sid = nullptr;
 		if (ConvertStringSidToSidW(name.c_str(), &sid))
 			return sid;
-		Log(L"ERROR: invalid capability SID: %s (%s)", name.c_str(), ErrorText(GetLastError()).c_str());
+		Warn(L"invalid capability SID, ignored: " + name + L" (" + ErrorText(GetLastError()) + L")",
+			L"Capabilities= の SID が正しくないため、無視しました：" + name);
 		return nullptr;
 	}
 
@@ -451,9 +697,15 @@ PSID CapabilityToSid(const std::wstring& name)
 		GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "DeriveCapabilitySidsFromName"));
 	if (!derive)
 	{
-		Log(L"ERROR: DeriveCapabilitySidsFromName is not available on this OS");
+		Warn(L"DeriveCapabilitySidsFromName is not available on this OS, ignored: " + name,
+			L"この OS ではケイパビリティを名前で指定できないため、無視しました：" + name);
 		return nullptr;
 	}
+
+	if (!IsKnownCapabilityName(name))
+		Warn(L"unknown capability name: " + name,
+			L"Capabilities= に知らない名前があります：" + name +
+			L"（書き間違いでなければ、名前の代わりに SID で書くと、この警告は出ません）");
 
 	PSID* groupSids = nullptr;
 	DWORD groupCount = 0;
@@ -461,7 +713,8 @@ PSID CapabilityToSid(const std::wstring& name)
 	DWORD capCount = 0;
 	if (!derive(name.c_str(), &groupSids, &groupCount, &capSids, &capCount))
 	{
-		Log(L"ERROR: DeriveCapabilitySidsFromName(%s) failed: %s", name.c_str(), ErrorText(GetLastError()).c_str());
+		Warn(L"DeriveCapabilitySidsFromName(" + name + L") failed: " + ErrorText(GetLastError()),
+			L"Capabilities= の名前を SID に変換できないため、無視しました：" + name);
 		return nullptr;
 	}
 
@@ -498,15 +751,56 @@ DWORD AccessMask(AccessMode mode)
 	}
 }
 
+// AppContainer が、既存の DACL で必要なアクセスをすでに許可されているかを調べる。
+// C:\Program Files など、ALL APPLICATION PACKAGES に許可があるフォルダーでは、一般ユーザーが
+// 許可を追加できなくても支障がない。拒否のエントリがある場合は、許可されていないものとして扱う。
+bool AlreadyGranted(PACL dacl, PSID sid, DWORD needed, bool lessPrivileged)
+{
+	if (!dacl)
+		return false;
+	BYTE packages[SECURITY_MAX_SID_SIZE] = {};
+	DWORD len = sizeof(packages);
+	if (!CreateWellKnownSid(WinBuiltinAnyPackageSid, nullptr, packages, &len)) // S-1-15-2-1
+		return false;
+	// LPAC には ALL APPLICATION PACKAGES の許可が効かず、ALL RESTRICTED APPLICATION PACKAGES（S-1-15-2-2）だけが効く
+	if (lessPrivileged)
+		*GetSidSubAuthority(packages, 1) = 2;
+
+	GENERIC_MAPPING map = {FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+	DWORD granted = 0;
+	for (DWORD i = 0; i < dacl->AceCount; ++i)
+	{
+		void* p = nullptr;
+		if (!GetAce(dacl, i, &p))
+			return false;
+		auto* header = static_cast<ACE_HEADER*>(p);
+		if (header->AceFlags & INHERIT_ONLY_ACE)
+			continue;
+		if (header->AceType != ACCESS_ALLOWED_ACE_TYPE && header->AceType != ACCESS_DENIED_ACE_TYPE)
+			continue;
+		// ACCESS_ALLOWED_ACE と ACCESS_DENIED_ACE は同じ構造
+		auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(p);
+		PSID aceSid = &ace->SidStart;
+		if (!EqualSid(aceSid, sid) && !EqualSid(aceSid, packages))
+			continue;
+		if (header->AceType == ACCESS_DENIED_ACE_TYPE)
+			return false;
+		DWORD mask = ace->Mask;
+		MapGenericMask(&mask, &map);
+		granted |= mask;
+	}
+	return (granted & needed) == needed;
+}
+
 // path の DACL に sid のエントリを追加（grant=true）または削除（grant=false）する。
-bool UpdateAcl(const std::wstring& path, PSID sid, AccessMode mode, bool grant)
+// 失敗した場合は Win32 のエラーコードを返す。alreadyGranted には、追加に失敗しても、
+// 必要なアクセスがすでに許可されているかどうかを返す。
+DWORD UpdateAcl(const std::wstring& path, PSID sid, AccessMode mode, bool grant,
+	bool lessPrivileged = false, bool* alreadyGranted = nullptr)
 {
 	DWORD attrs = GetFileAttributesW(path.c_str());
 	if (attrs == INVALID_FILE_ATTRIBUTES)
-	{
-		Log(L"WARN: path not found, skipped: %s", path.c_str());
-		return false;
-	}
+		return GetLastError();
 	const bool isDir = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
 
 	PACL oldDacl = nullptr;
@@ -514,10 +808,7 @@ bool UpdateAcl(const std::wstring& path, PSID sid, AccessMode mode, bool grant)
 	DWORD err = GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
 		nullptr, nullptr, &oldDacl, nullptr, &sd);
 	if (err != ERROR_SUCCESS)
-	{
-		Log(L"ERROR: GetNamedSecurityInfo(%s): %s", path.c_str(), ErrorText(err).c_str());
-		return false;
-	}
+		return err;
 
 	EXPLICIT_ACCESSW ea = {};
 	ea.grfAccessPermissions = grant ? AccessMask(mode) : 0;
@@ -534,17 +825,58 @@ bool UpdateAcl(const std::wstring& path, PSID sid, AccessMode mode, bool grant)
 		err = SetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
 			nullptr, nullptr, newDacl, nullptr);
 	}
+	if (err != ERROR_SUCCESS && alreadyGranted)
+		*alreadyGranted = AlreadyGranted(oldDacl, sid, AccessMask(mode), lessPrivileged);
 	if (newDacl)
 		LocalFree(newDacl);
 	if (sd)
 		LocalFree(sd);
+	return err;
+}
 
-	if (err != ERROR_SUCCESS)
+// [Access] の 1 件分の許可を付ける。失敗しても起動は続け、警告だけを出す。
+void GrantAccess(const AccessEntry& a, PSID sid, bool lessPrivileged)
+{
+	const wchar_t* name = a.mode == AccessMode::Modify ? L"Modify" : L"Read";
+	const std::wstring entry = std::wstring(name) + L"=" + a.path;
+
+	if (a.mode == AccessMode::Modify && !PathFileExistsW(a.path.c_str()))
 	{
-		Log(L"ERROR: %s ACL on %s: %s", grant ? L"grant" : L"revoke", path.c_str(), ErrorText(err).c_str());
-		return false;
+		int r = SHCreateDirectoryExW(nullptr, a.path.c_str(), nullptr);
+		if (r != ERROR_SUCCESS)
+		{
+			const std::wstring err = ErrorText(static_cast<DWORD>(r));
+			Warn(L"cannot create the folder: " + a.path + L": " + err,
+				L"[Access] のフォルダーを作成できません：" + entry + L"（" + err + L"）");
+			return;
+		}
+		Log(L"Created folder: %s", a.path.c_str());
 	}
-	return true;
+
+	bool already = false;
+	const DWORD err = UpdateAcl(a.path, sid, a.mode, true, lessPrivileged, &already);
+	if (err == ERROR_SUCCESS)
+	{
+		Log(L"Granted %s: %s", name, a.path.c_str());
+	}
+	else if (already)
+	{
+		Log(L"Already allowed, permission not changed (%s): %s", ErrorText(err).c_str(), a.path.c_str());
+	}
+	else if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
+	{
+		Warn(L"path not found, skipped: " + a.path, L"[Access] のパスが見つかりません：" + entry);
+	}
+	else if (err == ERROR_ACCESS_DENIED)
+	{
+		Warn(L"grant ACL on " + a.path + L": " + ErrorText(err),
+			L"[Access] のパスの許可を変更する権限が無いため、Chronos からアクセスできない可能性があります：" + entry);
+	}
+	else
+	{
+		Warn(L"grant ACL on " + a.path + L": " + ErrorText(err),
+			L"[Access] のパスに許可を付けられません：" + entry + L"（" + ErrorText(err) + L"）");
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -554,6 +886,8 @@ bool UpdateAcl(const std::wstring& path, PSID sid, AccessMode mode, bool grant)
 void PrintConfig(const Config& cfg)
 {
 	Log(L"Config file   : %s%s", cfg.iniPath.c_str(), cfg.iniFound ? L"" : L" (not found, using defaults)");
+	if (!cfg.iniEncoding.empty())
+		Log(L"Encoding      : %s", cfg.iniEncoding.c_str());
 	Log(L"Container     : %s", cfg.containerName.c_str());
 	Log(L"Target        : %s", cfg.target.c_str());
 	Log(L"WorkingDir    : %s", cfg.workingDir.c_str());
@@ -588,8 +922,50 @@ void PrintContainerInfo(PSID sid)
 		Log(L"Named objects : %s", objPath);
 }
 
+// sid の AppContainer の中で動いているプロセスを探し、最初に見つかった PID を返す。無ければ 0。
+// 権限が無くて調べられないプロセスは飛ばす。
+DWORD FindProcessInContainer(PSID sid)
+{
+	HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+	if (snapshot == INVALID_HANDLE_VALUE)
+	{
+		Log(L"WARN: CreateToolhelp32Snapshot failed: %s", ErrorText(GetLastError()).c_str());
+		return 0;
+	}
+
+	DWORD found = 0;
+	PROCESSENTRY32W pe = {};
+	pe.dwSize = sizeof(pe);
+	for (BOOL ok = Process32FirstW(snapshot, &pe); ok && !found; ok = Process32NextW(snapshot, &pe))
+	{
+		HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+		if (!process)
+			continue;
+		HANDLE token = nullptr;
+		if (OpenProcessToken(process, TOKEN_QUERY, &token))
+		{
+			alignas(void*) BYTE buf[512] = {};
+			DWORD len = 0;
+			if (GetTokenInformation(token, TokenAppContainerSid, buf, sizeof(buf), &len))
+			{
+				auto* info = reinterpret_cast<TOKEN_APPCONTAINER_INFORMATION*>(buf);
+				if (info->TokenAppContainer && EqualSid(info->TokenAppContainer, sid))
+					found = pe.th32ProcessID;
+			}
+			CloseHandle(token);
+		}
+		CloseHandle(process);
+	}
+	CloseHandle(snapshot);
+	return found;
+}
+
 int Reset(const Config& cfg)
 {
+	const wchar_t* runningSummary = L"Chronos が起動中のため、リセットできませんでした。\n"
+		L"Chronos をすべて終了してから、もう一度実行してください。";
+	g_errorSummary = L"AppContainer の設定をリセットできませんでした。";
+
 	PSID sid = nullptr;
 	HRESULT hr = DeriveAppContainerSidFromAppContainerName(cfg.containerName.c_str(), &sid);
 	if (FAILED(hr))
@@ -597,16 +973,32 @@ int Reset(const Config& cfg)
 		Log(L"ERROR: DeriveAppContainerSidFromAppContainerName failed: hr=0x%08lx", static_cast<unsigned long>(hr));
 		return 1;
 	}
+
+	// 起動中は、プロファイルを削除できない。許可だけが取り消された状態にならないように、何も変えずに中止する。
+	if (DWORD pid = FindProcessInContainer(sid))
+	{
+		g_errorSummary = runningSummary;
+		Log(L"ERROR: Chronos is running in the AppContainer (PID %lu). Nothing was changed.", pid);
+		FreeSid(sid);
+		return 1;
+	}
+
 	for (const auto& a : cfg.access)
 	{
-		if (UpdateAcl(a.path, sid, a.mode, false))
+		const DWORD err = UpdateAcl(a.path, sid, a.mode, false);
+		if (err == ERROR_SUCCESS)
 			Log(L"Revoked access: %s", a.path.c_str());
+		else
+			Log(L"WARN: revoke ACL on %s: %s", a.path.c_str(), ErrorText(err).c_str());
 	}
 	FreeSid(sid);
 
 	hr = DeleteAppContainerProfile(cfg.containerName.c_str());
 	if (FAILED(hr))
 	{
+		// 上の確認の後に起動された場合など。プロファイルのファイルが使用中のため削除できない。
+		if (hr == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION))
+			g_errorSummary = runningSummary;
 		Log(L"ERROR: DeleteAppContainerProfile failed: hr=0x%08lx", static_cast<unsigned long>(hr));
 		return 1;
 	}
@@ -646,11 +1038,35 @@ void VerifyChildToken(HANDLE process)
 	CloseHandle(token);
 }
 
+// 起動した後に、設定の問題をまとめて知らせる。
+// ユーザーを待たせないように起動を先に行い、Chronos のウィンドウに隠れないように最前面に出す。
+void ShowWarnings(const Config& cfg)
+{
+	if (g_warnings.empty() || g_redirected)
+		return;
+	const std::wstring msg = L"Chronos は起動しましたが、設定に問題があります。\n" + WarningText() +
+		L"\n\n設定ファイル：\n" + cfg.iniPath;
+	MessageBoxW(nullptr, msg.c_str(), L"Chronos", MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND);
+}
+
 int Launch(const Config& cfg, const wchar_t* passThroughArgs, bool forceWait)
 {
 	if (!PathFileExistsW(cfg.target.c_str()))
 	{
+		g_errorDetail = L"Target= のプログラムが見つかりません：\n" + cfg.target;
 		Log(L"ERROR: target not found: %s", cfg.target.c_str());
+		return 1;
+	}
+	if (PathIsDirectoryW(cfg.target.c_str()))
+	{
+		g_errorDetail = L"Target= にはフォルダーではなく、プログラムのパスを書いてください：\n" + cfg.target;
+		Log(L"ERROR: target is a folder: %s", cfg.target.c_str());
+		return 1;
+	}
+	if (!PathIsDirectoryW(cfg.workingDir.c_str()))
+	{
+		g_errorDetail = L"WorkingDir= のフォルダーが見つかりません：\n" + cfg.workingDir;
+		Log(L"ERROR: working directory not found: %s", cfg.workingDir.c_str());
 		return 1;
 	}
 
@@ -664,6 +1080,7 @@ int Launch(const Config& cfg, const wchar_t* passThroughArgs, bool forceWait)
 		GetFullPathNameW(cfg.target.c_str(), _countof(targetFull), targetFull, nullptr);
 		if (_wcsicmp(selfFull, targetFull) == 0)
 		{
+			g_errorDetail = L"Target= がランチャー自身になっています：\n" + cfg.target;
 			Log(L"ERROR: target is the launcher itself: %s", cfg.target.c_str());
 			return 1;
 		}
@@ -677,14 +1094,7 @@ int Launch(const Config& cfg, const wchar_t* passThroughArgs, bool forceWait)
 	// アクセス許可の付与
 	for (const auto& a : cfg.access)
 	{
-		if (a.mode == AccessMode::Modify && !PathFileExistsW(a.path.c_str()))
-		{
-			int r = SHCreateDirectoryExW(nullptr, a.path.c_str(), nullptr);
-			if (r == ERROR_SUCCESS)
-				Log(L"Created folder: %s", a.path.c_str());
-		}
-		if (UpdateAcl(a.path, containerSid, a.mode, true))
-			Log(L"Granted %s: %s", a.mode == AccessMode::Modify ? L"Modify" : L"Read", a.path.c_str());
+		GrantAccess(a, containerSid, cfg.lessPrivileged);
 	}
 
 	// ケイパビリティ
@@ -694,6 +1104,16 @@ int Launch(const Config& cfg, const wchar_t* passThroughArgs, bool forceWait)
 		PSID capSid = CapabilityToSid(name);
 		if (capSid)
 		{
+			// 同じ SID が複数あると、CreateProcess が ERROR_INVALID_PARAMETER で失敗する
+			bool duplicate = false;
+			for (const auto& c : caps)
+				duplicate = duplicate || EqualSid(c.Sid, capSid);
+			if (duplicate)
+			{
+				Log(L"Capability    : %s (duplicate, skipped)", name.c_str());
+				LocalFree(capSid);
+				continue;
+			}
 			caps.push_back({capSid, SE_GROUP_ENABLED});
 			Log(L"Capability    : %s = %s", name.c_str(), SidToString(capSid).c_str());
 		}
@@ -756,13 +1176,18 @@ int Launch(const Config& cfg, const wchar_t* passThroughArgs, bool forceWait)
 			if (!CreateProcessW(cfg.target.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
 					EXTENDED_STARTUPINFO_PRESENT, nullptr, cfg.workingDir.c_str(), &si.StartupInfo, &pi))
 			{
-				Log(L"ERROR: CreateProcess failed: %s", ErrorText(GetLastError()).c_str());
+				const DWORD err = GetLastError();
+				g_errorDetail = (err == ERROR_BAD_EXE_FORMAT
+					? L"Target= のファイルは、実行できるプログラムではありません：\n"
+					: L"Target= のプログラムを起動できません：\n") + cfg.target;
+				Log(L"ERROR: CreateProcess failed: %s", ErrorText(err).c_str());
 			}
 			else
 			{
 				Log(L"Started PID   : %lu", pi.dwProcessId);
 				VerifyChildToken(pi.hProcess);
 				exitCode = 0;
+				ShowWarnings(cfg);
 				if (cfg.wait || forceWait)
 				{
 					Log(L"Waiting for the process to exit...");
@@ -838,6 +1263,7 @@ int Run(int argc, wchar_t** argv)
 		}
 	}
 
+	g_iniPath = iniPath;
 	Config cfg = LoadConfig(iniPath);
 	PrintConfig(cfg);
 
@@ -868,8 +1294,17 @@ int wmain(int argc, wchar_t** argv)
 	int rc = Run(argc, argv);
 	if (rc != 0 && !g_redirected && !g_lastError.empty())
 	{
-		std::wstring msg = L"Chronos を AppContainer の中で起動できませんでした。\n\n";
-		msg += g_lastError;
+		std::wstring msg = g_errorSummary;
+		if (!g_errorDetail.empty())
+		{
+			msg += L"\n\n" + g_errorDetail;
+			if (!g_warnings.empty())
+				msg += L"\n\n設定ファイルには、次の問題もあります。" + WarningText();
+			msg += L"\n\n設定ファイル：\n" + g_iniPath;
+			if (!PathFileExistsW(g_iniPath.c_str()))
+				msg += L"（見つからないため、既定値を使用）";
+		}
+		msg += L"\n\n" + g_lastError;
 		MessageBoxW(nullptr, msg.c_str(), L"Chronos", MB_OK | MB_ICONERROR);
 	}
 	return rc;
