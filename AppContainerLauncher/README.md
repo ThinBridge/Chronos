@@ -234,10 +234,11 @@ AppContainer の中では既定の Downloads フォルダーを使えません�
 |---|---|---|
 | 外の設定ファイルを読む（G-1） | ini の `ChronosConfig=`。読めるのは `Chronos.conf` だけで、中で変えた内容は書き戻されない | 確認済み |
 | フォルダーの読み書き | `[Access]` の `Read=`（読み取りと実行）、`Modify=`（書き込みも）で許可した場所だけ | 確認済み |
-| イントラネットへの接続（C-2） | `privateNetworkClientServer` | 未確認 |
+| イントラネットへの接続（C-2） | `privateNetworkClientServer`。PC のネットワークの種類が「プライベート」（またはドメイン）である必要がある | 確認済み（「プライベート」の LAN。ドメインは未確認） |
 | ローカルホストへの接続（C-4） | 管理者が AppContainer の SID をループバックの例外に登録する（ini では指定できない）。中から外への接続だけ | 確認済み |
 | プロキシ（C-5） | 手動設定、PAC、認証付きプロキシのどれも使える。プロキシがローカルホストにある場合は、ループバックの例外の登録（C-4）が必要 | 確認済み（同じ PC の Squid。別のホストのプロキシは未確認） |
 | 統合 Windows 認証（C-6） | `enterpriseAuthentication`。付けないと、認証の入力画面が出る | 確認済み（ドメイン環境の Kerberos は未確認） |
+| 社内 CA の証明書を使うサイト（C-8） | 不要。Windows の「信頼されたルート証明機関」に CA を登録しておく（ローカル コンピューター、現在のユーザーのどちらでもよい） | 確認済み |
 | クライアント証明書（C-7） | `sharedUserCertificates` を付け、かつ秘密鍵が TPM（Microsoft Platform Crypto Provider）にある証明書だけ。付けないと、ユーザーの証明書ストアが空に見える。付けても、ソフトウェアの鍵（.p12/.pfx を普通に取り込んだもの。CryptoAPI のプロバイダーと Microsoft Software Key Storage Provider）は、中では鍵をコンテナーのプロファイル（`AC\Microsoft\Crypto\...`）で探すため見つからず、使えない。鍵のフォルダーに `Read=` を足しても変わらない（「技術メモ：クライアント証明書と TPM」を参照） | 調査用 exe で確認。Chronos でのサイトへの接続は未確認 |
 
 ### できない
@@ -281,6 +282,7 @@ AppContainer の中では既定の Downloads フォルダーを使えません�
 ### 動作の制限
 
 * AppContainer の外の Chronos とは、キャッシュと Cookie を共有しない。設定は、`ChronosConfig=` を使えば外のファイルを読めるが、中で変えた内容は外に書き戻されない。
+* `privateNetworkClientServer` を付けなければイントラネットへの接続は遮断されるが（F-6）、イントラネットかどうかは Windows が判断する。プライベート IP アドレスでも、インターネット側と判断された接続先には `internetClient` だけで接続できる（Hyper-V の Default Switch の仮想マシンで確認）。確実に遮断する必要がある場合は、配布先のネットワークで確かめるか、ファイアウォールなどでも制限する。
 * ローカルホスト（`127.0.0.1`）には接続できない（AppContainer のループバックの分離による）。`privateNetworkClientServer` を付けても接続できない。
   * AppContainer の SID をループバックの例外に登録すると、**中からローカルホストへの接続**ができるようになる。登録には管理者権限が必要なので、`ChronosAC.ini` では指定できない。インストール時などに、管理者が一度だけ登録する。
   * SID は `ContainerName` から決まる。ランチャーの `/ac:info` で確かめられる（「Container SID」の行）。
@@ -493,8 +495,9 @@ EV か OV かは、MSIX のインストールには関係しない。スパー�
 
 ## まだ確かめていないこと
 
-* イントラネットのサイト（`privateNetworkClientServer`）。検証した環境には、接続先にできる別のホストがなかった。
-* 別のホストにあるプロキシ、社内 CA の証明書、ドメイン環境での統合 Windows 認証（Kerberos）
+* ドメインのネットワークでの、イントラネットへの接続と遮断。「プライベート」の LAN では確認済み（C-2、F-6）
+* グループポリシーの「アプリのプライベート ネットワーク範囲」で、イントラネットの範囲を指定できるか
+* 別のホストにあるプロキシ、ドメイン環境での統合 Windows 認証（Kerberos）
 * 別のホストのファイルサーバー（UNC パス）への接続。同じ PC の共有では、ループバックの除外を付けてもアクセスできなかった（D-11）。検証した PC のネットワークは「パブリック」だったので、プライベートまたはドメインのネットワーク（`privateNetworkClientServer` が効く前提の環境）で試す必要がある
 * AppContainer ごとのファイアウォール規則（`New-NetFirewallRule -Package`）で、接続先を絞れるか
 * `C:\Program Files` 配下にインストールした場合に、`Read={TargetDir}` を外しても動くか（`ALL APPLICATION PACKAGES` に読み取りが許可されているため、不要になるはず）

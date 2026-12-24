@@ -57,13 +57,73 @@ Chronos を AppContainer の中で動かすために確認が必要な項目の�
 | ID | 項目 | 期待する結果 | 状態 | 備考 |
 |---|---|---|---|---|
 | C-1 | インターネットへの接続 | `internetClient` を付けると接続できる | ✅ | |
-| C-2 | イントラネットへの接続 | `privateNetworkClientServer` を付けると接続できる | ⬜ | |
+| C-2 | イントラネットへの接続 | `privateNetworkClientServer` を付けると接続できる | ✅ | 同じ LAN の別の PC で動かした Web サーバーに接続できた（2026-12-23、Chronos と、テスト用の AppContainer から起動した `curl.exe` で確認）。検証する PC のネットワークを「プライベート」にしておく（「C-2、F-6 の確認手順」を参照） |
 | C-3 | ローカルホストへの接続 | 既定では接続できない | ✅ | AppContainer のループバック分離による |
 | C-4 | ローカルホストへの接続（ループバック例外あり） | `CheckNetIsolation LoopbackExempt` で登録すると接続できる | ✅ | 管理者権限が必要。登録すると、中の Chronos からローカルホストに接続できた（2026-12-21） |
 | C-5 | プロキシ | 手動設定、PAC、認証付きプロキシで接続できる | ✅ | 手動設定、PAC（自動構成スクリプト）、認証付きプロキシのすべてで確認した（2026-12-23 に記録）。同じ PC で動かした Squid を使った。プロキシがローカルホストにある場合は、ループバックの例外の登録（C-4）が必要。別のホストのプロキシでは未確認 |
 | C-6 | 統合 Windows 認証 | `enterpriseAuthentication` を付けると、ログオン中のユーザーで自動的に認証できる | ✅ | IIS の「Windows 認証」のサイトで確認（2026-12-23）。`enterpriseAuthentication` の有無で、認証の入力画面が出るかどうかが変わった（付けると出ない）。一度入力すると、ブラウザーを完全に終了するまで資格情報が残るので、条件を変えるたびに Chronos を終了してから確認する。手順は「C-6 の確認手順」を参照。ドメイン環境（Kerberos）での確認は記録していない |
 | C-7 | クライアント証明書 | `sharedUserCertificates` を付けると使える | ❌ | 手順書の sx509.w0.dk の手順で、証明書を参照できなかった（2026-12-21、`sharedUserCertificates` なしの ini）。調査用 exe で確認した結果：`sharedUserCertificates` なしでは、ユーザーの証明書ストア（MY）が 0 件に見える。付けると 56 件すべて見えるが、秘密鍵を使えたのは TPM（Microsoft Platform Crypto Provider）の 2 件だけ。CryptoAPI のプロバイダー（43 件、`0x80090016`）と Microsoft Software Key Storage Provider（10 件、`0x80070002`）の鍵は使えなかった。中では鍵を、コンテナーのプロファイルの `AC\Microsoft\Crypto\RSA\<ユーザーの SID>` で探している。`%APPDATA%\Microsoft\Crypto` に `Read=` を足しても変わらなかった。.p12 を TPM に取り込んだ場合と、Chronos での接続は未確認 |
-| C-8 | 社内 CA の証明書を使うサイト | 証明書エラーにならない | ⬜ | |
+| C-8 | 社内 CA の証明書を使うサイト | 証明書エラーにならない | ✅ | テスト用の CA で発行した証明書を使う IIS のサイトで確認（2026-12-24）。CA を「信頼されたルート証明機関」の「ローカル コンピューター」に登録した場合と、「現在のユーザー」に登録した場合の、どちらでも証明書エラーにならない。手順は「C-8 の確認手順」を参照 |
+
+### C-2、F-6 の確認手順
+
+同じ LAN の別の PC で Web サーバーを動かし、`privateNetworkClientServer` の有無で接続できるかどうかを比べる。
+
+準備：
+
+1. 別の PC で、空のフォルダーを作って Web サーバーを動かす（フォルダーの中身が LAN に公開されるため）。ファイアウォールの許可を求められたら許可する。Python の例：
+
+   ```
+   python -m http.server 8080 --directory C:\webtest
+   ```
+
+2. 検証する PC のネットワークを「プライベート」にする。「設定」の「ネットワークとインターネット」→「Wi-Fi」（有線の場合は「イーサネット」）→接続中のネットワークのプロパティ→「ネットワーク プロファイルの種類」で切り替える。信頼できるネットワークでだけ行う。
+3. 検証する PC から、AppContainer の外で接続できることを確かめる。`200` が表示されればよい。ping は、ファイアウォールで止められていて届かないことがある。
+
+   ```
+   curl.exe -s -o NUL -m 8 -w "%{http_code}\n" http://別の PC のアドレス:8080/
+   ```
+
+手順：
+
+1. ini の `Capabilities=` を `internetClient,privateNetworkClientServer` にして Chronos を起動し、別の PC のページとインターネットのサイトを開く（C-2）。
+2. Chronos を終了する。
+3. `Capabilities=` を `internetClient` だけにして起動し、同じ 2 つを開く（F-6）。
+4. ini、ネットワークの種類、別の PC の Web サーバーを元に戻す。
+
+| `Capabilities=` | 別の PC のページ | インターネットのサイト |
+|---|---|---|
+| `internetClient,privateNetworkClientServer` | 表示される | 表示される |
+| `internetClient` | 表示されない | 表示される |
+
+ランチャーから `curl.exe` を起動すると、Chronos を使わずに、ケイパビリティの効き方だけを確かめられる。本番の AppContainer に影響しないように、別の `ContainerName` の ini を使う。
+
+```ini
+[Launcher]
+ContainerName=Chronos.NetTest
+Target=C:\Windows\System32\curl.exe
+WorkingDir=C:\Windows
+Capabilities=privateNetworkClientServer
+Wait=1
+```
+
+```powershell
+& .\Chronos.exe "/ac:config=C:\work\nettest.ini" -s -o NUL -m 8 http://別の PC のアドレス:8080/ | Out-Host
+$LASTEXITCODE   # curl の終了コード。0 なら接続できた、6 や 7 なら接続できなかった
+& .\Chronos.exe "/ac:config=C:\work\nettest.ini" /ac:reset | Out-Host   # 終わったら、テスト用の AppContainer を削除する
+```
+
+注意：
+
+接続先がイントラネットかどうかは、IP アドレスだけでは決まらず、Windows のネットワークの設定によって変わる。`curl.exe` で確認した結果は次のとおり（2026-12-23）。
+
+| 接続先 | ネットワークの種類 | `internetClient` だけ | `privateNetworkClientServer` だけ |
+|---|---|---|---|
+| 同じ LAN の別の PC（`192.168.x.x`） | プライベート | 接続できない | 接続できる |
+| 同じ PC の Hyper-V の仮想マシン（Default Switch、`172.x.x.x`） | 識別されていない | **接続できる** | 接続できない |
+
+* Hyper-V の Default Switch につないだ仮想マシンは、インターネット側として扱われるので、この確認には使えない。
+* グループポリシーの「アプリのプライベート ネットワーク範囲」でも分類を指定できるはずだが、Default Switch では効果を確認できなかった（有効な範囲を設定し、その範囲のまま再起動した状態では試していない）。
 
 ### C-6 の確認手順（ドメインが無い環境）
 
@@ -97,6 +157,67 @@ Chronos を AppContainer の中で動かすために確認が必要な項目の�
   ```
   curl.exe -s -o NUL -w "%{http_code}\n" --ntlm -u : http://サーバーのアドレス/
   ```
+
+### C-8 の確認手順
+
+テスト用の CA で IIS のサーバー証明書を発行し、検証する PC にその CA を登録して、証明書エラーにならないことを確かめる。
+
+準備（IIS のサーバー側）：
+
+1. 管理者の PowerShell で、テスト用の CA とサーバー証明書を作り、CA の証明書を書き出す。名前は仮のもので、サーバーの IP アドレスが変わっても使える。
+
+   ```powershell
+   $ca = New-SelfSignedCertificate -Type Custom -Subject "CN=Chronos Test CA" `
+     -KeyUsage CertSign,CRLSign,DigitalSignature -KeyLength 2048 -HashAlgorithm SHA256 `
+     -TextExtension @("2.5.29.19={text}CA=true") `
+     -CertStoreLocation Cert:\LocalMachine\My -NotAfter (Get-Date).AddDays(30)
+
+   New-SelfSignedCertificate -Subject "CN=iis.chronos.test" -DnsName "iis.chronos.test" `
+     -Signer $ca -CertStoreLocation Cert:\LocalMachine\My -NotAfter (Get-Date).AddDays(20)
+
+   Export-Certificate -Cert $ca -FilePath C:\chronos-test-ca.cer
+   ```
+
+2. IIS マネージャーで「Default Web Site」の「バインド」を開き、種類 `https`、ポート `443`、証明書 `iis.chronos.test` を追加する。
+3. `C:\chronos-test-ca.cer` を検証する PC にコピーする（秘密鍵は入っていない）。
+
+手順（検証する PC）：
+
+1. 管理者で `C:\Windows\System32\drivers\etc\hosts` を開き、`サーバーの IP アドレス  iis.chronos.test` の行を追加する。
+2. CA を登録する前に `https://iis.chronos.test/` を開き、証明書エラー（`ERR_CERT_AUTHORITY_INVALID`）になることを確かめる。
+3. CA を「ローカル コンピューター」に登録する（管理者の PowerShell）。
+
+   ```powershell
+   Import-Certificate -FilePath "C:\コピー先\chronos-test-ca.cer" -CertStoreLocation Cert:\LocalMachine\Root
+   ```
+
+4. Chronos を起動し直してサイトを開く。通常環境、AppContainer の順に確かめる。
+5. 登録した CA を削除する。
+
+   ```powershell
+   Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -eq 'CN=Chronos Test CA' | Remove-Item
+   ```
+
+6. 手順 3 から 5 を、「現在のユーザー」（`Cert:\CurrentUser\Root`）でも行う。管理者権限は不要で、登録と削除のときに確認画面が出たら「はい」を選ぶ。
+
+| CA の登録先 | 通常環境 | AppContainer |
+|---|---|---|
+| なし | 証明書エラー | 証明書エラー |
+| ローカル コンピューターだけ | エラーにならない | エラーにならない |
+| 現在のユーザーだけ | エラーにならない | エラーにならない |
+
+後片付け（CA の秘密鍵が漏れると、偽のサイトを信頼させられるため、必ず行う）：
+
+* 検証する PC：両方の登録先に `Chronos Test CA` が残っていないことを確かめる。hosts に追加した行と、コピーした `.cer` を削除する。
+* サーバー：IIS の `https` のバインド、`certlm.msc` の「個人」の `Chronos Test CA` と `iis.chronos.test`、`C:\chronos-test-ca.cer` を削除する。「中間証明機関」にも `Chronos Test CA` があれば削除する。
+
+注意：
+
+* 2 つの登録先に同時に登録すると、どちらが効いたのか分からない。片方ずつ確かめる。
+* 登録や削除のたびに Chronos を終了し、`ChronosN.exe` のプロセスが残っていないことを確かめてから起動する。
+* 証明書エラーの画面から続行しない。続行すると判定できなくなる。
+* `ERR_CERT_COMMON_NAME_INVALID` は、URL と証明書の名前が違うときに出る（IP アドレスで開いた場合など）。
+* サイトの認証の入力画面が出ても、証明書エラーが出ていなければよい。
 
 ## D. 外部プロセスや OS との連携
 
@@ -135,7 +256,7 @@ Chronos を AppContainer の中で動かすために確認が必要な項目の�
 | F-3 | `Read=` だけを付けたフォルダーへの書き込み | 拒否される | ✅ | 拒否された（2026-12-22、ファイルの保存ダイアログで確認）。ただし、保存ボタンを押しても何も応答がなく、保存できないことがユーザーに分からない。今後、警告を出すように改める（README の「今後の対応」） |
 | F-4 | 通常の Chronos や Edge の Cookie とプロファイルの読み取り | 拒否される | ✅ | 拒否された（2026-12-22） |
 | F-5 | `internetClient` なしでのインターネットへの接続 | 遮断される | ✅ | |
-| F-6 | `privateNetworkClientServer` なしでのイントラネットへの接続 | 遮断される | ⬜ | |
+| F-6 | `privateNetworkClientServer` なしでのイントラネットへの接続 | 遮断される | ✅ | C-2 と同じ環境で確認（2026-12-23）。`internetClient` だけでは、LAN の別の PC に接続できず、インターネットには接続できた。**ネットワークが「プライベート」の場合の結果。** Windows がインターネット側と判断した接続先は、プライベート IP アドレスでも遮断されない（「C-2、F-6 の確認手順」を参照） |
 
 ## G. ランチャー（Chronos.exe）
 
