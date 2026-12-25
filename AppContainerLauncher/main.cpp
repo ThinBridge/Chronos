@@ -6,16 +6,20 @@
 // どちらから起動しても AppContainer の中で動く。
 //
 //   1. AppContainer プロファイルを作成する（既にあれば SID を取得するだけ）
-//   2. 設定ファイルに書かれたフォルダへ、この AppContainer SID のアクセス許可を付与する
-//   3. 指定したケイパビリティを付けて、ターゲットを AppContainer の中で起動する
+//   2. ChronosN.exe のフォルダーを中から読めるようにする（すでに読める場合は何も変えない）
+//   3. 設定ファイルで指定したケイパビリティを付けて、ターゲットを AppContainer の中で起動する
 //   4. 起動したプロセスのトークンが AppContainer になっているかを確認して表示する
 //   5. ChFiler.exe があれば、Chronos が終わるまで残り、Chronos からの依頼を受けて
 //      ファイルマネージャーを AppContainer の外で開く
 //
 // 使い方:
-//   Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [/ac:filemanager] [Chronos への引数...]
+//   Chronos.exe [/ac:wait] [/ac:info] [/ac:reset] [/ac:filemanager] [Chronos への引数...]
 //
 //   /ac: で始まる引数はランチャー自身のオプション。それ以降の引数は加工せずにそのままターゲットへ渡す。
+//
+// 製品版（Release）が設定ファイル（ChronosAC.ini）から読むのは、Capabilities= だけ。
+// 隔離を緩める設定を、利用者が変えられないようにするため、/ac:config= も使えない。
+// コンテナーの名前やアクセス許可などを変えられるのは、開発用（Debug）だけ。
 //
 // 詳細は README.md を参照。
 
@@ -53,6 +57,12 @@
 
 namespace
 {
+
+#ifdef _DEBUG
+const bool kDeveloperBuild = true;
+#else
+const bool kDeveloperBuild = false;
+#endif
 
 // ---------------------------------------------------------------------------
 // Logging
@@ -481,7 +491,8 @@ bool IniBool(const IniFile& ini, const wchar_t* section, const wchar_t* key, boo
 // [Access] のキーは、LoadConfig で 1 行ずつ解釈するときに確認する。
 void CheckIni(const IniFile& ini)
 {
-	static const wchar_t* const launcherKeys[] = {
+	static const wchar_t* const productKeys[] = {L"Capabilities"};
+	static const wchar_t* const developerKeys[] = {
 		L"ContainerName", L"DisplayName", L"Description", L"Target", L"WorkingDir",
 		L"Capabilities", L"LessPrivileged", L"Wait", L"ChronosConfig", L"FileManager",
 	};
@@ -494,10 +505,11 @@ void CheckIni(const IniFile& ini)
 	for (const auto& sec : ini.sections)
 	{
 		const bool isLauncher = _wcsicmp(sec.name.c_str(), L"Launcher") == 0;
-		if (!isLauncher && _wcsicmp(sec.name.c_str(), L"Access") != 0)
+		if (!isLauncher && !(kDeveloperBuild && _wcsicmp(sec.name.c_str(), L"Access") == 0))
 		{
 			Warn(L"unknown section, ignored: [" + sec.name + L"]",
-				L"知らないセクションを無視しました：[" + sec.name + L"]（使えるのは [Launcher] と [Access]）");
+				L"使えないセクションを無視しました：[" + sec.name + L"]（使えるのは [Launcher]" +
+					(kDeveloperBuild ? L" と [Access]）" : L" だけ）"));
 			continue;
 		}
 		if (ini.Find(sec.name.c_str()) != &sec)
@@ -517,11 +529,16 @@ void CheckIni(const IniFile& ini)
 			const size_t eq = line.find(L'=');
 			const std::wstring key = Trim(line.substr(0, eq));
 			bool known = false;
-			for (const wchar_t* k : launcherKeys)
+			for (const wchar_t* k : productKeys)
 				known = known || _wcsicmp(k, key.c_str()) == 0;
+			if (kDeveloperBuild)
+			{
+				for (const wchar_t* k : developerKeys)
+					known = known || _wcsicmp(k, key.c_str()) == 0;
+			}
 			if (eq == std::wstring::npos || !known)
 			{
-				Warn(L"unknown line in [Launcher], ignored: " + line, L"[Launcher] の知らない記述を無視しました：" + line);
+				Warn(L"unknown line in [Launcher], ignored: " + line, L"[Launcher] の使えない記述を無視しました：" + line);
 				continue;
 			}
 			bool duplicate = false;
@@ -535,6 +552,16 @@ void CheckIni(const IniFile& ini)
 	}
 }
 
+// 製品版で使う Capabilities= だけを残す。ほかの設定は、書かれていないものとして既定値になる。
+void KeepProductSettings(IniFile& ini)
+{
+	const std::wstring none = L"*";
+	const std::wstring caps = IniString(ini, L"Launcher", L"Capabilities", none.c_str());
+	ini.sections.clear();
+	if (caps != none)
+		ini.sections.push_back(IniFile::Section{L"Launcher", {L"Capabilities=" + caps}});
+}
+
 Config LoadConfig(const std::wstring& iniPath)
 {
 	Config cfg;
@@ -546,6 +573,8 @@ Config LoadConfig(const std::wstring& iniPath)
 		cfg.iniEncoding = ini.encoding;
 		CheckIni(ini);
 	}
+	if (!kDeveloperBuild)
+		KeepProductSettings(ini);
 
 	const std::wstring launcherDir = ModuleDir();
 	const std::wstring iniDir = DirOf(iniPath);
@@ -615,9 +644,9 @@ Config LoadConfig(const std::wstring& iniPath)
 	std::vector<std::wstring> accessLines;
 	if (const IniFile::Section* sec = ini.Find(L"Access"))
 		accessLines = sec->lines;
-	if (!cfg.iniFound)
+	if (!cfg.iniFound || !kDeveloperBuild)
 	{
-		// ini が無い場合の既定値。
+		// ini が無い場合と、製品版での値。プログラムのフォルダーを読めるようにするだけ。
 		// %LOCALAPPDATA% は AppContainer の中では Packages\<名前>\AC に振り替えられるため、
 		// Chronos のユーザーデータ用の許可は不要。
 		accessLines.push_back(L"Read={TargetDir}");
@@ -1035,7 +1064,9 @@ std::wstring FileManagerRoot(const Config& cfg)
 // 自動同期が設定で無効なら、ChFiler はすぐに終わる。
 DWORD StartFileManager(const Config& cfg, bool transfer, std::wstring path, bool uploadSync = false)
 {
-	std::wstring cmdLine = L"\"" + cfg.fileManager + L"\" /AppContainer /LauncherConfig=\"" + cfg.iniPath + L"\"";
+	std::wstring cmdLine = L"\"" + cfg.fileManager + L"\" /AppContainer";
+	if (kDeveloperBuild)
+		cmdLine += L" /LauncherConfig=\"" + cfg.iniPath + L"\"";
 	const std::wstring root = FileManagerRoot(cfg);
 	if (root.empty())
 	{
@@ -1598,8 +1629,10 @@ int Launch(const Config& cfg, const wchar_t* passThroughArgs, bool forceWait)
 void PrintUsage()
 {
 	const wchar_t* usage =
-		L"Usage: Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [/ac:filemanager] [arguments for Chronos...]\n"
-		L"  /ac:config=<ini>  Use the given ini file (default: ChronosAC.ini next to Chronos.exe)\n"
+		L"Usage: Chronos.exe [/ac:wait] [/ac:info] [/ac:reset] [/ac:filemanager] [arguments for Chronos...]\n"
+#ifdef _DEBUG
+		L"  /ac:config=<ini>  Use the given ini file (developer build only)\n"
+#endif
 		L"  /ac:wait          Wait for the launched process and return its exit code\n"
 		L"  /ac:info          Show configuration and container information without launching\n"
 		L"  /ac:reset         Revoke granted ACLs and delete the AppContainer profile\n"
@@ -1628,7 +1661,8 @@ int Run(int argc, wchar_t** argv)
 		if (!StartsWithI(a, L"/ac:"))
 			break;
 		++launcherArgs;
-		if (StartsWithI(a, L"/ac:config="))
+		const bool isConfig = StartsWithI(a, L"/ac:config=") && kDeveloperBuild;
+		if (isConfig)
 			iniPath = ResolvePath(ExpandEnv(a.substr(11)), ModuleDir());
 		else if (_wcsicmp(a.c_str(), L"/ac:wait") == 0)
 			optWait = true;

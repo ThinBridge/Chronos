@@ -63,15 +63,16 @@ msbuild Sazabi.sln -t:AppContainerLauncher -p:Configuration=R64_CSG -p:Platform=
 ## 使い方
 
 `Chronos.exe` と `ChronosAC.ini` を `ChronosN.exe` と同じフォルダに置いて、`Chronos.exe` または `ChronosN.exe` を起動します。
-別の場所に置く場合は、ini の `Target=` にターゲットのフルパスを書きます。
+
+ランチャーには、製品版（Release）と開発用（Debug）の 2 種類があります。製品版が ini から読むのは `Capabilities=` だけで、`/ac:config=` も使えません。隔離を緩める設定を、利用者が変えられないようにするためです。ほかの設定を変えて試す場合は、開発用を使います。
 
 ```
-Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [/ac:filemanager] [Chronos への引数...]
+Chronos.exe [/ac:wait] [/ac:info] [/ac:reset] [/ac:filemanager] [Chronos への引数...]
 ```
 
 | オプション | 内容 |
 |---|---|
-| `/ac:config=<ini>` | 使う設定ファイルを指定する（既定は Chronos.exe と同じフォルダの `ChronosAC.ini`） |
+| `/ac:config=<ini>` | （開発用だけ）使う設定ファイルを指定する（既定は Chronos.exe と同じフォルダの `ChronosAC.ini`） |
 | `/ac:wait` | 起動したプロセスの終了を待ち、その終了コードを返す |
 | `/ac:info` | 設定と AppContainer の情報を表示するだけで、起動はしない |
 | `/ac:reset` | `[Access]` で付けた許可を取り消し、AppContainer プロファイルを削除する |
@@ -81,7 +82,7 @@ Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [/ac:filemanage
 
 ```
 Chronos.exe https://example.com/
-Chronos.exe /ac:wait /ac:config=C:\work\test.ini https://example.com/
+Chronos.exe /ac:wait https://example.com/
 ```
 
 `/ac:reset` は、Chronos を終了してから実行してください。
@@ -99,7 +100,7 @@ Chronos がまだ動いていると、プロファイルの削除が共有違反
 
 起動はできるものの設定どおりにならない問題がある場合は、起動した後に、まとめて 1 つのメッセージボックスで警告します（リダイレクトされている場合は、`WARN:` の行として標準出力にだけ書きます）。警告するのは、次の場合です。
 
-* 知らないセクション、キー、ケイパビリティ名がある（書き間違いの可能性がある）。ケイパビリティは、名前の代わりに SID で書けば警告しない
+* 使えないセクションやキー、知らないケイパビリティ名がある（書き間違いの可能性がある）。製品版では、開発用だけの設定も含む。ケイパビリティは、名前の代わりに SID で書けば警告しない
 * 同じセクションや、`[Launcher]` の同じキーが複数ある、値が正しくない
 * `ChronosConfig=` のファイルや、`[Access]` のパスが見つからない
 * `[Access]` のパスに許可を付ける権限が無い、または `Modify=` のフォルダーを作成できない
@@ -120,6 +121,14 @@ ini は UTF-8 で保存してください（BOM はあってもなくてもよ�
 UTF-16 LE（BOM 付き）と Shift_JIS（システムの ANSI コードページ）の ini も読めます。
 文字コードは自動で判別します。判別の結果は、`/ac:info` などの出力の `Encoding` の行で確かめられます。
 Shift_JIS の内容がたまたま UTF-8 としても正しい場合は誤って判別されるので、新しく作る ini には UTF-8 を使ってください。
+
+製品版で使えるのは、`[Launcher]` の `Capabilities` だけです。ini が無い場合は `internetClient` になります。そのほかは、次の値に固定です。
+
+* コンテナーの名前は `Chronos.AppContainer`、起動するのは同じフォルダーの `ChronosN.exe`
+* ファイルマネージャーは、同じフォルダーに `ChFiler.exe` があれば使う
+* 中から読めるようにするのは、`ChronosN.exe` のフォルダーだけ。すでに読める場合（`C:\Program Files` など）は、許可を変えない
+
+次の表の `Capabilities` 以外と、`[Access]` は、開発用だけの設定です。
 
 `[Launcher]`
 
@@ -151,15 +160,15 @@ Shift_JIS の内容がたまたま UTF-8 としても正しい場合は誤って
 
 同じキーを複数行書けます。パスには、`%VAR%`（環境変数）、`{LauncherDir}`（Chronos.exe のフォルダー）、`{TargetDir}`（ターゲットの exe のフォルダー）を使えます。
 
-以前の既定値は `Chronos.AppContainer.Sample` でした。そのプロファイル（`%LOCALAPPDATA%\Packages\chronos.appcontainer.sample`）が残っている場合は、`ContainerName=Chronos.AppContainer.Sample` と、当時と同じ `[Access]` を書いた ini を用意し、Chronos を終了してから `Chronos.exe /ac:config=<その ini> /ac:reset` を実行すると、プロファイルと付けた許可を消せます。
+以前の既定値は `Chronos.AppContainer.Sample` でした。そのプロファイル（`%LOCALAPPDATA%\Packages\chronos.appcontainer.sample`）が残っている場合は、`ContainerName=Chronos.AppContainer.Sample` と、当時と同じ `[Access]` を書いた ini を用意し、Chronos を終了してから、開発用のランチャーで `Chronos.exe /ac:config=<その ini> /ac:reset` を実行すると、プロファイルと付けた許可を消せます。
 
 ## Chronos の設定ファイルとダウンロード先
 
 AppContainer の中では `%LOCALAPPDATA%` が振り替えられます。
 そのため、何もしないと Chronos は `%LOCALAPPDATA%\Packages\<ContainerName を小文字にした名前>\AC\Chronos\Chronos.conf` を使い、AppContainer の外の Chronos の設定（`%LOCALAPPDATA%\Chronos\Chronos.conf`）を読みません。
-設定は、次のどちらかの方法で渡します。
+製品版では、管理者が配る設定を、`ChronosN.exe` と同じフォルダーの `ChronosDefault.conf` に書きます。開発用では、次の方法も使えます。
 
-**方法 A：AppContainer の外の設定ファイルを読ませる（`ChronosConfig=`）**
+**方法 A：AppContainer の外の設定ファイルを読ませる（`ChronosConfig=`、開発用だけ）**
 
 ini の `[Launcher]` に、読ませる設定ファイルを書きます。
 
@@ -192,7 +201,7 @@ ChronosConfig=%LOCALAPPDATA%\Chronos\Chronos.conf
 AppContainer の中では既定の Downloads フォルダーを使えません。そのため、`NativeDownloadPath=` を設定しないとダウンロードはエラーになります。
 `NativeDownloadPath=` には、次のどちらかのフォルダーを書いてください。環境変数は使えないので、実際のパスを書きます。
 
-* `[Access]` で `Modify=` を付けた、外のフォルダー。
+* `[Access]` で `Modify=` を付けた、外のフォルダー（開発用だけ）。
 * AppContainer のプロファイルの中のフォルダー。例：`C:\Users\<ユーザー名>\AppData\Local\Packages\chronos.appcontainer\AC\Download`。AppContainer 専用の場所なので、`[Access]` の指定は要りません（2026-12-25 に確認）。ただし、`/ac:reset` でプロファイルを消すと、ダウンロードしたファイルも消えます。外のアプリからは読めます。
 
 方法 A で外の設定ファイルを読ませる場合も、そのファイルに `NativeDownloadPath=` が無ければ同じエラーになります。
@@ -201,7 +210,7 @@ AppContainer の中では既定の Downloads フォルダーを使えません�
 
 SystemGuard 版では、ファイルマネージャーを AppContainer の外で動かします。中の Chronos は名前付きパイプでランチャーに依頼し、ランチャーが ChFiler.exe を起動します。
 
-使うには、`Chronos.exe`、`ChronosN.exe`、`ChFiler.exe` を同じフォルダーに置きます。AppContainer の中の Chronos は、`ChFiler.exe` か `SpC.exe` が同じフォルダーにあれば、SystemGuard 版として動きます。`FileManager=` で `ChFiler.exe` を別の場所に置く場合は、目印として `SpC.exe` を置いてください（実行はされません）。
+使うには、`Chronos.exe`、`ChronosN.exe`、`ChFiler.exe` を同じフォルダーに置きます。AppContainer の中の Chronos は、`ChFiler.exe` か `SpC.exe` が同じフォルダーにあれば、SystemGuard 版として動きます。開発用で、`FileManager=` を使って `ChFiler.exe` を別の場所に置く場合は、目印として `SpC.exe` を置いてください（実行はされません）。
 
 ダウンロードとアップロードに使うフォルダー（ルート）は、AppContainer のプロファイルの中の `AC\Files` に固定です。
 
@@ -209,7 +218,7 @@ SystemGuard 版では、ファイルマネージャーを AppContainer の外で
 * `/ac:reset` でプロファイルを消すと、中のファイルも消えます。必要なファイルは先に転送してください。
 * 転送先（`TransferPath=`）と受け入れ元（`UploadPath=`）は、`ChronosDefault.conf` か、`ChronosConfig=` で指定したファイルに書きます。Chronos の設定画面で変えた値は、ファイルマネージャーには反映されません。
 
-ChFiler.exe が同じフォルダーにあれば、既定で有効です。ini の `FileManager=` で別の場所を指定でき、空にすると無効になります。
+ChFiler.exe が同じフォルダーにあれば、有効になります。開発用では、ini の `FileManager=` で別の場所を指定でき、空にすると無効になります。
 
 * 有効な間、ランチャーは Chronos が終了するまで残り、依頼を待ちます。標準出力をパイプで受けている場合も、それまで終わりません。
 * 画像と PDF は、中の Chronos のタブで開きます。それ以外のファイルは、転送してから開きます。
@@ -225,7 +234,7 @@ ChFiler.exe が同じフォルダーにあれば、既定で有効です。ini �
 
 1. `Sazabi.sln` を構成 `D64_CSG`（またはリリース版なら `R64_CSG`）、プラットフォーム `Win32` でビルドする。`ChronosN.exe` は `D32\`（`R32\`）に、ランチャーは `AppContainerLauncher\bin\Win32\Debug\`（`Release\`）に出力される。
 2. `Chronos.exe` と `ChronosAC.ini` を `D32\`（`R32\`）にコピーする。
-3. 必要に応じて `ChronosAC.ini` を書き換える。ダウンロードを試す場合は、`Modify=` で保存先のフォルダーを許可し、設定ファイルの `NativeDownloadPath=` にそのフォルダーを書く。
+3. 必要に応じて `ChronosAC.ini` を書き換える。`Capabilities` 以外を変える場合は、`Debug\` のランチャーを使う。ダウンロードを試す場合は、`Modify=` で保存先のフォルダーを許可し、設定ファイルの `NativeDownloadPath=` にそのフォルダーを書く。
 4. `Chronos.exe` または `ChronosN.exe` を起動する。
 5. 終わったら、Chronos を終了してから `Chronos.exe /ac:reset` を実行する。付けたアクセス許可が取り消され、AppContainer プロファイル（`%LOCALAPPDATA%\Packages\<ContainerName>`）と `...\AC` 以下のデータが削除される。
 

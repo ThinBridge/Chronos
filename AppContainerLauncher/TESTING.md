@@ -96,7 +96,7 @@ Chronos を AppContainer の中で動かすために確認が必要な項目の�
 | `internetClient,privateNetworkClientServer` | 表示される | 表示される |
 | `internetClient` | 表示されない | 表示される |
 
-ランチャーから `curl.exe` を起動すると、Chronos を使わずに、ケイパビリティの効き方だけを確かめられる。本番の AppContainer に影響しないように、別の `ContainerName` の ini を使う。
+開発用（Debug）のランチャーから `curl.exe` を起動すると、Chronos を使わずに、ケイパビリティの効き方だけを確かめられる。本番の AppContainer に影響しないように、別の `ContainerName` の ini を使う。
 
 ```ini
 [Launcher]
