@@ -504,6 +504,7 @@
 #define ID_MAXIMIZE_V_WND               32863
 #define ID_MAXIMIZE_H_WND               32864
 #define ID_MINIMIZE_ALL                 32865
+#define IDS_STRING_FILEMGR_UNAVAILABLE  447
 #define ID_TOPMOST_WND                  32866
 #define ID_TOPMOST_REL_WND              32867
 #define ID_TOPMOST_SET                  32868
@@ -538,7 +539,7 @@
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_3D_CONTROLS                     1
-#define _APS_NEXT_RESOURCE_VALUE        442
+#define _APS_NEXT_RESOURCE_VALUE        448
 #define _APS_NEXT_COMMAND_VALUE         33015
 #define _APS_NEXT_CONTROL_VALUE         1102
 #define _APS_NEXT_SYMED_VALUE           104

@@ -9,9 +9,11 @@
 //   2. 設定ファイルに書かれたフォルダへ、この AppContainer SID のアクセス許可を付与する
 //   3. 指定したケイパビリティを付けて、ターゲットを AppContainer の中で起動する
 //   4. 起動したプロセスのトークンが AppContainer になっているかを確認して表示する
+//   5. ChFiler.exe があれば、Chronos が終わるまで残り、Chronos からの依頼を受けて
+//      ファイルマネージャーを AppContainer の外で開く
 //
 // 使い方:
-//   Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [Chronos への引数...]
+//   Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [/ac:filemanager] [Chronos への引数...]
 //
 //   /ac: で始まる引数はランチャー自身のオプション。それ以降の引数は加工せずにそのままターゲットへ渡す。
 //
@@ -37,7 +39,10 @@
 #include <cstdio>
 #include <cwchar>
 #include <string>
+#include <thread>
 #include <vector>
+
+#include "FileManagerPipe.h"
 
 #pragma comment(lib, "userenv.lib")
 #pragma comment(lib, "advapi32.lib")
@@ -321,6 +326,7 @@ struct Config
 	bool lessPrivileged = false; // LPAC (ALL APPLICATION PACKAGES を外す)
 	bool wait = false;
 	std::wstring chronosConfig; // Chronos に /ChronosConfig= で渡す設定ファイル（空なら渡さない）
+	std::wstring fileManager;   // AppContainer の外で開くファイルマネージャー（空なら使わない）
 	std::vector<AccessEntry> access;
 };
 
@@ -477,7 +483,7 @@ void CheckIni(const IniFile& ini)
 {
 	static const wchar_t* const launcherKeys[] = {
 		L"ContainerName", L"DisplayName", L"Description", L"Target", L"WorkingDir",
-		L"Capabilities", L"LessPrivileged", L"Wait", L"ChronosConfig",
+		L"Capabilities", L"LessPrivileged", L"Wait", L"ChronosConfig", L"FileManager",
 	};
 
 	for (const auto& line : ini.orphanLines)
@@ -584,6 +590,25 @@ Config LoadConfig(const std::wstring& iniPath)
 			Warn(L"ChronosConfig not found, ignored: " + chronosConfig,
 				L"ChronosConfig= のファイルが見つからないため、無視しました：" + chronosConfig);
 		}
+	}
+
+	// 外で開くファイルマネージャー。キーが無ければ、同じフォルダーに ChFiler.exe がある場合だけ使う。
+	// 値を空にすると使わない。
+	const std::wstring unset = L"*";
+	std::wstring fileManager = IniString(ini, S, L"FileManager", unset.c_str());
+	const bool fileManagerIsSet = fileManager != unset;
+	if (!fileManagerIsSet)
+		fileManager = L"{LauncherDir}\\ChFiler.exe";
+	if (!fileManager.empty())
+	{
+		fileManager = ReplaceAllI(ExpandEnv(fileManager), L"{TargetDir}", targetDir);
+		fileManager = ReplaceAllI(fileManager, L"{LauncherDir}", launcherDir);
+		fileManager = ResolvePath(fileManager, iniDir);
+		if (PathFileExistsW(fileManager.c_str()) && !PathIsDirectoryW(fileManager.c_str()))
+			cfg.fileManager = fileManager;
+		else if (fileManagerIsSet)
+			Warn(L"FileManager not found, ignored: " + fileManager,
+				L"FileManager= のプログラムが見つからないため、ファイルマネージャーを使えません：" + fileManager);
 	}
 
 	// [Access] は同じキーを複数行書けるように、セクション全体を読む。
@@ -901,6 +926,7 @@ void PrintConfig(const Config& cfg)
 	Log(L"Capabilities  : %s", caps.empty() ? L"(none)" : caps.c_str());
 	Log(L"LessPrivileged: %s", cfg.lessPrivileged ? L"yes" : L"no");
 	Log(L"ChronosConfig : %s", cfg.chronosConfig.empty() ? L"(none)" : cfg.chronosConfig.c_str());
+	Log(L"FileManager   : %s", cfg.fileManager.empty() ? L"(none)" : cfg.fileManager.c_str());
 	for (const auto& a : cfg.access)
 		Log(L"Access %-6s : %s", a.mode == AccessMode::Modify ? L"Modify" : L"Read", a.path.c_str());
 }
@@ -959,6 +985,344 @@ DWORD FindProcessInContainer(PSID sid)
 	CloseHandle(snapshot);
 	return found;
 }
+
+// ---------------------------------------------------------------------------
+// File manager broker
+// ---------------------------------------------------------------------------
+
+// 中から受け取ったパスを、コマンドラインに載せてよい形かどうか調べる。
+// ローカルのドライブの絶対パスだけを通す。UNC パス、デバイスのパス、代替ストリームは断る。
+// ダウンロード用のフォルダーの中かどうかは、設定を知っている ChFiler が調べる。
+bool IsAcceptablePath(const std::wstring& path)
+{
+	if (path.size() < 3 || path.size() > ChronosFileManager::kMaxPathChars)
+		return false;
+	const wchar_t drive = path[0];
+	if (!((drive >= L'A' && drive <= L'Z') || (drive >= L'a' && drive <= L'z')) || path[1] != L':' || path[2] != L'\\')
+		return false;
+	for (size_t i = 2; i < path.size(); ++i)
+	{
+		if (path[i] < 0x20 || wcschr(L"\"<>|?*:/", path[i]))
+			return false;
+	}
+	return true;
+}
+
+// ダウンロードとアップロードに使うフォルダー。中の Chronos も、同じ場所を自分で求めて使う。
+// まだ無ければ作る。プロファイルが無い（Chronos を一度も起動していない）場合は空を返す。
+std::wstring FileManagerRoot(const Config& cfg)
+{
+	PSID sid = nullptr;
+	if (FAILED(DeriveAppContainerSidFromAppContainerName(cfg.containerName.c_str(), &sid)))
+		return L"";
+	const std::wstring sidStr = SidToString(sid);
+	FreeSid(sid);
+
+	std::wstring root;
+	PWSTR folder = nullptr;
+	if (SUCCEEDED(GetAppContainerFolderPath(sidStr.c_str(), &folder)) && folder && PathIsDirectoryW(folder))
+	{
+		root = std::wstring(folder) + L"\\" + ChronosFileManager::kRootFolderName;
+		CreateDirectoryW(root.c_str(), nullptr);
+	}
+	CoTaskMemFree(folder);
+	return root;
+}
+
+// ファイルマネージャーを AppContainer の外（ランチャーと同じ権限）で起動する。
+// 既に開いている場合は、起動した ChFiler が、開いている方に依頼を渡して終わる。
+// uploadSync の場合は、画面を出さずに、このランチャーが終わるまでアップロードの自動同期を行う。
+// 自動同期が設定で無効なら、ChFiler はすぐに終わる。
+DWORD StartFileManager(const Config& cfg, bool transfer, std::wstring path, bool uploadSync = false)
+{
+	std::wstring cmdLine = L"\"" + cfg.fileManager + L"\" /AppContainer /LauncherConfig=\"" + cfg.iniPath + L"\"";
+	const std::wstring root = FileManagerRoot(cfg);
+	if (root.empty())
+	{
+		Log(L"WARN: the AppContainer profile does not exist yet");
+		return ERROR_PATH_NOT_FOUND;
+	}
+	cmdLine += L" /RootPath=\"" + root + L"\"";
+	if (!cfg.chronosConfig.empty())
+		cmdLine += L" /ChronosConfig=\"" + cfg.chronosConfig + L"\"";
+	if (uploadSync)
+		cmdLine += L" /UploadSync /LauncherPid=" + std::to_wstring(GetCurrentProcessId());
+	if (transfer)
+		cmdLine += L" /Transfer";
+	if (!path.empty())
+	{
+		// 末尾の \ は、閉じる引用符をエスケープしてしまうので取り除く
+		while (path.size() > 1 && path.back() == L'\\')
+			path.pop_back();
+		cmdLine += L" \"" + path + L"\"";
+	}
+	Log(L"FileManager   : %s", cmdLine.c_str());
+
+	STARTUPINFOW si = {};
+	si.cb = sizeof(si);
+	PROCESS_INFORMATION pi = {};
+	std::vector<wchar_t> buf(cmdLine.begin(), cmdLine.end());
+	buf.push_back(L'\0');
+	if (!CreateProcessW(cfg.fileManager.c_str(), buf.data(), nullptr, nullptr, FALSE, 0, nullptr,
+			DirOf(cfg.fileManager).c_str(), &si, &pi))
+	{
+		const DWORD err = GetLastError();
+		Log(L"WARN: cannot start the file manager: %s", ErrorText(err).c_str());
+		return err;
+	}
+	if (!uploadSync)
+		AllowSetForegroundWindow(pi.dwProcessId);
+	CloseHandle(pi.hThread);
+	CloseHandle(pi.hProcess);
+	return ERROR_SUCCESS;
+}
+
+// Chronos からの「ファイルマネージャーを開く」の依頼を受け付ける。
+// 受け付ける操作は FileManagerPipe.h に書いたものだけで、任意のコマンドは受け付けない。
+class FileManagerBroker
+{
+public:
+	FileManagerBroker(const Config& cfg, PSID containerSid)
+		: m_cfg(cfg), m_containerSid(containerSid), m_sidString(SidToString(containerSid))
+	{
+	}
+
+	~FileManagerBroker()
+	{
+		Stop();
+		Unlock();
+		if (m_mutex)
+			CloseHandle(m_mutex);
+	}
+
+	FileManagerBroker(const FileManagerBroker&) = delete;
+	FileManagerBroker& operator=(const FileManagerBroker&) = delete;
+
+	// パイプの作成と Chronos の起動、パイプの終了と「もう動いていない」の判断が、
+	// 別のランチャーと入れ違いにならないようにするためのロック。
+	void Lock()
+	{
+		if (!m_mutex)
+			m_mutex = CreateMutexW(nullptr, FALSE, (L"Local\\ChronosAC-FileManager-" + m_sidString).c_str());
+		if (m_mutex && !m_locked)
+		{
+			const DWORD r = WaitForSingleObject(m_mutex, 30 * 1000);
+			m_locked = r == WAIT_OBJECT_0 || r == WAIT_ABANDONED;
+		}
+	}
+
+	void Unlock()
+	{
+		if (m_locked)
+			ReleaseMutex(m_mutex);
+		m_locked = false;
+	}
+
+	// パイプを作る。別のランチャーが既に受け付けている場合は、何もしない（false）。
+	bool Open()
+	{
+		// 許可するのは、このユーザーの外のプロセスと、このコンテナーのプロセスだけ。
+		// 0x12019b = FILE_GENERIC_READ | FILE_GENERIC_WRITE から FILE_CREATE_PIPE_INSTANCE を除いたもの。
+		// 中のプロセスは整合性レベルが Low なので、ラベルも Low にする。
+		const std::wstring sddl = L"D:P(A;;GA;;;" + CurrentUserSid() + L")(A;;0x12019b;;;" + m_sidString +
+			L")S:(ML;;NW;;;LW)";
+		SECURITY_ATTRIBUTES sa = {};
+		sa.nLength = sizeof(sa);
+		if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
+				&sa.lpSecurityDescriptor, nullptr))
+		{
+			Log(L"WARN: cannot build the pipe security descriptor: %s", ErrorText(GetLastError()).c_str());
+			return false;
+		}
+		m_pipe = CreateNamedPipeW(ChronosFileManager::PipeName(m_sidString).c_str(),
+			PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+			PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+			1, 4096, 4096, 0, &sa);
+		const DWORD err = GetLastError();
+		LocalFree(sa.lpSecurityDescriptor);
+		if (m_pipe == INVALID_HANDLE_VALUE)
+		{
+			if (err == ERROR_ACCESS_DENIED || err == ERROR_PIPE_BUSY)
+				Log(L"Broker        : another launcher is already serving this container");
+			else
+				Log(L"WARN: CreateNamedPipe failed: %s", ErrorText(err).c_str());
+			return false;
+		}
+		Log(L"Broker        : ready");
+		return true;
+	}
+
+	bool IsOpen() const { return m_pipe != INVALID_HANDLE_VALUE; }
+
+	void Run()
+	{
+		m_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+		if (m_stop)
+			m_thread = std::thread([this] { Serve(); });
+	}
+
+	void Stop()
+	{
+		if (m_stop)
+			SetEvent(m_stop);
+		if (m_thread.joinable())
+			m_thread.join();
+		if (m_stop)
+			CloseHandle(m_stop);
+		m_stop = nullptr;
+		if (m_pipe != INVALID_HANDLE_VALUE)
+			CloseHandle(m_pipe);
+		m_pipe = INVALID_HANDLE_VALUE;
+	}
+
+	// コンテナーの中のプロセスがすべて終わるまで待ち、受け付けを終える。
+	// Chronos は自分で再起動したり、別のランチャーから起動されたりするので、
+	// 最初に起動したプロセスだけを見てはいけない。
+	void WaitForContainerExit()
+	{
+		for (;;)
+		{
+			DWORD pid = FindProcessInContainer(m_containerSid);
+			if (!pid)
+			{
+				Lock();
+				pid = FindProcessInContainer(m_containerSid);
+				if (!pid)
+				{
+					Stop();
+					Unlock();
+					return;
+				}
+				Unlock();
+			}
+			HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+			if (process)
+			{
+				WaitForSingleObject(process, INFINITE);
+				CloseHandle(process);
+			}
+			else
+			{
+				Sleep(1000);
+			}
+		}
+	}
+
+private:
+	static std::wstring CurrentUserSid()
+	{
+		HANDLE token = nullptr;
+		alignas(void*) BYTE buf[512] = {};
+		DWORD len = 0;
+		std::wstring sid;
+		if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+		{
+			if (GetTokenInformation(token, TokenUser, buf, sizeof(buf), &len))
+				sid = SidToString(reinterpret_cast<TOKEN_USER*>(buf)->User.Sid);
+			CloseHandle(token);
+		}
+		return sid;
+	}
+
+	void Serve()
+	{
+		while (WaitForSingleObject(m_stop, 0) == WAIT_TIMEOUT)
+		{
+			OVERLAPPED ov = {};
+			ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+			if (!ov.hEvent)
+				return;
+			bool connected = ConnectNamedPipe(m_pipe, &ov) != FALSE;
+			const DWORD err = connected ? ERROR_SUCCESS : GetLastError();
+			if (err == ERROR_PIPE_CONNECTED)
+			{
+				connected = true;
+			}
+			else if (err == ERROR_IO_PENDING)
+			{
+				HANDLE handles[] = {m_stop, ov.hEvent};
+				if (WaitForMultipleObjects(2, handles, FALSE, INFINITE) != WAIT_OBJECT_0 + 1)
+					CancelIoEx(m_pipe, &ov);
+				DWORD unused = 0;
+				connected = GetOverlappedResult(m_pipe, &ov, &unused, TRUE) != FALSE;
+			}
+			CloseHandle(ov.hEvent);
+			if (connected)
+				HandleClient();
+			else
+				WaitForSingleObject(m_stop, 200); // 失敗が続いたときに CPU を使い切らないようにする
+			DisconnectNamedPipe(m_pipe);
+		}
+	}
+
+	void HandleClient()
+	{
+		std::vector<wchar_t> buf(ChronosFileManager::kMaxRequestChars);
+		DWORD done = 0;
+		DWORD err = ChronosFileManager::PipeIo(m_pipe, false, buf.data(),
+			static_cast<DWORD>(buf.size() * sizeof(wchar_t)), &done, 2000);
+		if (err != ERROR_SUCCESS)
+		{
+			Log(L"WARN: cannot read the request: %s", ErrorText(err).c_str());
+			return;
+		}
+		DWORD reply = IsClientInContainer()
+			? Execute(std::wstring(buf.data(), done / sizeof(wchar_t)))
+			: ERROR_ACCESS_DENIED;
+		if (ChronosFileManager::PipeIo(m_pipe, true, &reply, sizeof(reply), &done, 2000) == ERROR_SUCCESS)
+		{
+			// すぐに切断すると応答が捨てられるので、相手が閉じるのを待つ
+			BYTE dummy = 0;
+			ChronosFileManager::PipeIo(m_pipe, false, &dummy, sizeof(dummy), &done, 2000);
+		}
+	}
+
+	// 接続してきたプロセスのトークンを調べる（パイプの ACL に加えた二重の確認）。
+	bool IsClientInContainer()
+	{
+		if (!ImpersonateNamedPipeClient(m_pipe))
+			return false;
+		HANDLE token = nullptr;
+		const BOOL ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token);
+		if (!RevertToSelf())
+			ExitProcess(1); // 中の権限のまま動き続けない
+		if (!ok)
+			return false;
+		const bool match = ChronosFileManager::AppContainerSidOfToken(token) == m_sidString;
+		CloseHandle(token);
+		if (!match)
+			Log(L"WARN: request from outside of the container was rejected");
+		return match;
+	}
+
+	DWORD Execute(const std::wstring& request)
+	{
+		const size_t sep = request.find(L'\n');
+		const std::wstring verb = request.substr(0, sep);
+		const std::wstring path = sep == std::wstring::npos ? L"" : request.substr(sep + 1);
+		const bool transfer = verb == ChronosFileManager::kVerbTransfer;
+		if (!transfer && verb != ChronosFileManager::kVerbOpen)
+		{
+			Log(L"WARN: unknown request was rejected");
+			return ERROR_INVALID_FUNCTION;
+		}
+		if ((transfer || sep != std::wstring::npos) && !IsAcceptablePath(path))
+		{
+			Log(L"WARN: request with an unacceptable path was rejected");
+			return ERROR_INVALID_NAME;
+		}
+		return StartFileManager(m_cfg, transfer, path);
+	}
+
+	const Config& m_cfg;
+	PSID m_containerSid;
+	std::wstring m_sidString;
+	HANDLE m_mutex = nullptr;
+	bool m_locked = false;
+	HANDLE m_pipe = INVALID_HANDLE_VALUE;
+	HANDLE m_stop = nullptr;
+	std::thread m_thread;
+};
 
 int Reset(const Config& cfg)
 {
@@ -1170,6 +1534,12 @@ int Launch(const Config& cfg, const wchar_t* passThroughArgs, bool forceWait)
 			si.StartupInfo.cb = sizeof(si);
 			si.lpAttributeList = attrList;
 			PROCESS_INFORMATION pi = {};
+			FileManagerBroker broker(cfg, containerSid);
+			if (!cfg.fileManager.empty())
+			{
+				broker.Lock();
+				broker.Open();
+			}
 			std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
 			cmdBuf.push_back(L'\0');
 
@@ -1187,6 +1557,19 @@ int Launch(const Config& cfg, const wchar_t* passThroughArgs, bool forceWait)
 				Log(L"Started PID   : %lu", pi.dwProcessId);
 				VerifyChildToken(pi.hProcess);
 				exitCode = 0;
+				broker.Unlock();
+				if (broker.IsOpen())
+				{
+					// ランチャーは Chronos が終わるまで残る。起動元のコンソールが閉じられても
+					// 一緒に終わらないように、コンソールから離れておく。
+					if (g_hasOutput && !g_redirected && !cfg.wait && !forceWait)
+					{
+						g_hasOutput = false;
+						FreeConsole();
+					}
+					broker.Run();
+					StartFileManager(cfg, false, L"", true);
+				}
 				ShowWarnings(cfg);
 				if (cfg.wait || forceWait)
 				{
@@ -1199,6 +1582,8 @@ int Launch(const Config& cfg, const wchar_t* passThroughArgs, bool forceWait)
 				}
 				CloseHandle(pi.hThread);
 				CloseHandle(pi.hProcess);
+				if (broker.IsOpen())
+					broker.WaitForContainerExit();
 			}
 		}
 		DeleteProcThreadAttributeList(attrList);
@@ -1213,11 +1598,12 @@ int Launch(const Config& cfg, const wchar_t* passThroughArgs, bool forceWait)
 void PrintUsage()
 {
 	const wchar_t* usage =
-		L"Usage: Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [arguments for Chronos...]\n"
+		L"Usage: Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [/ac:filemanager] [arguments for Chronos...]\n"
 		L"  /ac:config=<ini>  Use the given ini file (default: ChronosAC.ini next to Chronos.exe)\n"
 		L"  /ac:wait          Wait for the launched process and return its exit code\n"
 		L"  /ac:info          Show configuration and container information without launching\n"
 		L"  /ac:reset         Revoke granted ACLs and delete the AppContainer profile\n"
+		L"  /ac:filemanager   Open the file manager outside of the AppContainer without launching Chronos\n"
 		L"  /ac:help          Show this help\n"
 		L"Arguments that do not start with /ac: are passed to the target as is.\n";
 	if (g_hasOutput)
@@ -1232,6 +1618,7 @@ int Run(int argc, wchar_t** argv)
 	bool optWait = false;
 	bool optInfo = false;
 	bool optReset = false;
+	bool optFileManager = false;
 
 	// 先頭に並んだ /ac: オプションだけを解釈する
 	int launcherArgs = 0;
@@ -1249,6 +1636,8 @@ int Run(int argc, wchar_t** argv)
 			optInfo = true;
 		else if (_wcsicmp(a.c_str(), L"/ac:reset") == 0)
 			optReset = true;
+		else if (_wcsicmp(a.c_str(), L"/ac:filemanager") == 0)
+			optFileManager = true;
 		else if (_wcsicmp(a.c_str(), L"/ac:help") == 0)
 		{
 			PrintUsage();
@@ -1277,6 +1666,22 @@ int Run(int argc, wchar_t** argv)
 		{
 			PrintContainerInfo(sid);
 			FreeSid(sid);
+		}
+		return 0;
+	}
+
+	if (optFileManager)
+	{
+		g_errorSummary = L"ファイルマネージャーを開けませんでした。";
+		if (cfg.fileManager.empty())
+		{
+			Log(L"ERROR: the file manager (ChFiler.exe) is not available");
+			return 1;
+		}
+		if (const DWORD err = StartFileManager(cfg, false, L""))
+		{
+			Log(L"ERROR: cannot start the file manager: %s", ErrorText(err).c_str());
+			return 1;
 		}
 		return 0;
 	}

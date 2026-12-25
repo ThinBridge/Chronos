@@ -2,6 +2,7 @@
 #include "Sazabi.h"
 
 #include "MainFrm.h"
+#include "AppContainerLauncher/FileManagerPipe.h"
 #ifdef _DEBUG
 #define new DEBUG_NEW
 #undef THIS_FILE
@@ -353,6 +354,22 @@ BOOL CSazabi::InitFunc_Settings()
 		}
 	}
 
+	// AppContainer版では、RootPathを固定する。設定ファイルの値は使わない。
+	// AppContainerの中では、LocalAppDataがプロファイルのACフォルダーになる。
+	// 外のファイルマネージャーには、ランチャーが同じ場所を渡す。
+	if (SBUtil::IsRunningInAppContainer())
+	{
+		PWSTR pszLocalAppData = NULL;
+		if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, NULL, &pszLocalAppData)))
+		{
+			CString strRootPath;
+			strRootPath.Format(_T("%s\\%s\\"), pszLocalAppData, ChronosFileManager::kRootFolderName);
+			::CreateDirectory(strRootPath, NULL);
+			this->m_AppSettings.SetRootPath(strRootPath);
+		}
+		::CoTaskMemFree(pszLocalAppData);
+	}
+
 	// 起動時のTab設定をGlobalに登録しておく、途中での切り替え不可
 	m_bTabEnable_Init = this->m_AppSettings.IsEnableTab();
 
@@ -533,7 +550,9 @@ BOOL CSazabi::InitInstance()
 	strSpCAppPath = m_strExeFolderPath;
 	strSpCAppPath += _T("SpC.exe");
 
-	if (PathFileExists(strSpCAppPath))
+	// AppContainer版ではSpC.exeを実行しないので、ファイルマネージャーがあればSGモードにする
+	if (PathFileExists(strSpCAppPath) ||
+	    (SBUtil::IsRunningInAppContainer() && PathFileExists(m_strExeFolderPath + _T("ChFiler.exe"))))
 	{
 		m_IsSGMode = TRUE;
 		m_strThisAppName = gstrThisAppNameSG;
@@ -1164,6 +1183,27 @@ void CSazabi::OpenChFiler(CHFILER_INIT_MODE initMode, LPCTSTR lpOpenPath)
 	try
 	{
 		if (!theApp.IsSGMode()) return;
+
+		// AppContainerの中からは、外で動くランチャーに依頼して、外でファイルマネージャーを開いてもらう。
+		// ここで直接起動すると、ファイルマネージャーもAppContainerに入り、転送先に書き込めない。
+		if (SBUtil::IsRunningInAppContainer())
+		{
+			// 外のファイルマネージャーはChronosの終了後も使えるので、終了時の確認はしない。
+			if (initMode == CHFILER_INIT_MODE::EXIT_CHECK) return;
+
+			CString strRequestPath(lpOpenPath);
+			LPCWSTR verb = initMode == CHFILER_INIT_MODE::TRANSFER ? ChronosFileManager::kVerbTransfer : ChronosFileManager::kVerbOpen;
+			DWORD dwError = ChronosFileManager::SendRequest(verb, strRequestPath);
+			if (dwError != ERROR_SUCCESS)
+			{
+				CString strFormat;
+				strFormat.LoadString(IDS_STRING_FILEMGR_UNAVAILABLE);
+				CString strMsg;
+				strMsg.Format(strFormat, dwError);
+				::MessageBox(NULL, strMsg, m_strThisAppName, MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+			}
+			return;
+		}
 
 		if (initMode == CHFILER_INIT_MODE::EXIT_CHECK)
 		{
@@ -3504,14 +3544,17 @@ void CSazabi::ShowSettingDlg(CWnd* pParentWnd)
 	titleLog.LoadString(IDS_STRING_SETTINGS_DLG_TITLE_LOG);
 	this->m_pSettingDlg->AddPage(RUNTIME_CLASS(CDlgSetLog), titleLog, IDD_SETTINGS_DLG_LOG, titleLog);
 
-	if (this->IsSGMode())
+	// AppContainer版でも、ThinApp版と同じファイルマネージャ設定を表示する。
+	if (this->IsSGMode() || SBUtil::IsRunningInAppContainer())
 	{
 		//ファイルマネージャ設定
 		CString titleFileMgr;
 		titleFileMgr.LoadString(IDS_STRING_SETTINGS_DLG_TITLE_FILEMGR);
 		this->m_pSettingDlg->AddPage(RUNTIME_CLASS(CDlgSetFileMgr), titleFileMgr, IDD_SETTINGS_DLG_FILEMGR, titleFileMgr);
 	}
-	else
+
+	// SGモードでない場合は、ダウンロード先にNativeDownloadPathを使うので、AppContainer版でもこの設定を残す。
+	if (!this->IsSGMode())
 	{
 		//ファイル転送設定
 		CString titleFileTransfer;
@@ -3695,6 +3738,12 @@ std::tuple<WORD, WORD, WORD, WORD> CSazabi::GetFileVersion(CString filePath)
 void CSazabi::CheckChronosVersionMismatch()
 {
 	if (!this->IsSGMode())
+	{
+		return;
+	}
+
+	// AppContainer環境のChronos.exeは、ThinAppのパッケージではなくランチャーなので、バージョンは一致しない。
+	if (SBUtil::IsRunningInAppContainer())
 	{
 		return;
 	}

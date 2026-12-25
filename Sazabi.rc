@@ -1085,6 +1085,7 @@ BEGIN
                             "ダウンロード中のウインドウを閉じてもよろしいですか？\n\nウインドウを閉じるとダウンロードがキャンセルされます。\nダウンロードを続行する場合は、「いいえ」をクリックして下さい。"
     IDS_STRING_WELCOME_MSG  "%s Version %sを御利用頂きありがとうございます。"
     IDS_STRING_STARTING_FILEMGR "ファイルマネージャ起動中..."
+    IDS_STRING_FILEMGR_UNAVAILABLE "ファイルマネージャを開けませんでした。\nChronosを再起動してください。(エラー %u)"
     IDS_STRING_CONFIRM_CLEAR_CACHE 
                             "ブラウザーキャッシュを削除しますか？ \n「はい」を押すとブラウザーを再起動します。"
     IDS_STRING_STARTING_NEW_SESSION "新規セッション起動中..."
@@ -2533,6 +2534,7 @@ BEGIN
                             "Do you want the window with a download in progress to be closed?\n\nThe download will be canceled if you close the window.\nPlease choose ""No"" to continue downloading."
     IDS_STRING_WELCOME_MSG  "Thank you for using %s Version %s."
     IDS_STRING_STARTING_FILEMGR "Starting file manager..."
+    IDS_STRING_FILEMGR_UNAVAILABLE "Could not open the file manager.\nPlease restart Chronos. (Error %u)"
     IDS_STRING_CONFIRM_CLEAR_CACHE 
                             "Do you want the browser cache to be cleared?\nClick ""Yes"" to restart the bwoser with cleared cache."
     IDS_STRING_STARTING_NEW_SESSION "Starting New Session..."

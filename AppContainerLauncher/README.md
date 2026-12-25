@@ -66,7 +66,7 @@ msbuild Sazabi.sln -t:AppContainerLauncher -p:Configuration=R64_CSG -p:Platform=
 別の場所に置く場合は、ini の `Target=` にターゲットのフルパスを書きます。
 
 ```
-Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [Chronos への引数...]
+Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [/ac:filemanager] [Chronos への引数...]
 ```
 
 | オプション | 内容 |
@@ -75,6 +75,7 @@ Chronos.exe [/ac:config=<ini>] [/ac:wait] [/ac:info] [/ac:reset] [Chronos への
 | `/ac:wait` | 起動したプロセスの終了を待ち、その終了コードを返す |
 | `/ac:info` | 設定と AppContainer の情報を表示するだけで、起動はしない |
 | `/ac:reset` | `[Access]` で付けた許可を取り消し、AppContainer プロファイルを削除する |
+| `/ac:filemanager` | Chronos を起動せずに、ファイルマネージャー（ChFiler.exe）を AppContainer の外で開く |
 
 `/ac:` で始まる引数はコマンドラインの先頭にまとめて書きます。それより後ろの引数は、加工せずにそのまま Chronos に渡します。
 
@@ -189,8 +190,36 @@ ChronosConfig=%LOCALAPPDATA%\Chronos\Chronos.conf
 **ダウンロード先**
 
 AppContainer の中では既定の Downloads フォルダーを使えません。そのため、`NativeDownloadPath=` を設定しないとダウンロードはエラーになります。
-`NativeDownloadPath=` には、`[Access]` で `Modify=` を付けたフォルダーを書いてください。
+`NativeDownloadPath=` には、次のどちらかのフォルダーを書いてください。環境変数は使えないので、実際のパスを書きます。
+
+* `[Access]` で `Modify=` を付けた、外のフォルダー。
+* AppContainer のプロファイルの中のフォルダー。例：`C:\Users\<ユーザー名>\AppData\Local\Packages\chronos.appcontainer\AC\Download`。AppContainer 専用の場所なので、`[Access]` の指定は要りません（2026-12-25 に確認）。ただし、`/ac:reset` でプロファイルを消すと、ダウンロードしたファイルも消えます。外のアプリからは読めます。
+
 方法 A で外の設定ファイルを読ませる場合も、そのファイルに `NativeDownloadPath=` が無ければ同じエラーになります。
+
+## ファイルマネージャー（ChFiler）
+
+SystemGuard 版では、ファイルマネージャーを AppContainer の外で動かします。中の Chronos は名前付きパイプでランチャーに依頼し、ランチャーが ChFiler.exe を起動します。
+
+使うには、`Chronos.exe`、`ChronosN.exe`、`ChFiler.exe` を同じフォルダーに置きます。AppContainer の中の Chronos は、`ChFiler.exe` か `SpC.exe` が同じフォルダーにあれば、SystemGuard 版として動きます。`FileManager=` で `ChFiler.exe` を別の場所に置く場合は、目印として `SpC.exe` を置いてください（実行はされません）。
+
+ダウンロードとアップロードに使うフォルダー（ルート）は、AppContainer のプロファイルの中の `AC\Files` に固定です。
+
+* 自動で作られ、`[Access]` の指定は要りません。設定ファイルの `RootPath=` は使いません。
+* `/ac:reset` でプロファイルを消すと、中のファイルも消えます。必要なファイルは先に転送してください。
+* 転送先（`TransferPath=`）と受け入れ元（`UploadPath=`）は、`ChronosDefault.conf` か、`ChronosConfig=` で指定したファイルに書きます。Chronos の設定画面で変えた値は、ファイルマネージャーには反映されません。
+
+ChFiler.exe が同じフォルダーにあれば、既定で有効です。ini の `FileManager=` で別の場所を指定でき、空にすると無効になります。
+
+* 有効な間、ランチャーは Chronos が終了するまで残り、依頼を待ちます。標準出力をパイプで受けている場合も、それまで終わりません。
+* 画像と PDF は、中の Chronos のタブで開きます。それ以外のファイルは、転送してから開きます。
+* 保存後の自動転送は、確認の画面を出します。確認なしで転送するには、Chronos の設定ファイルに `EnableAutoTransfer=1` を書きます。
+* アップロードの自動同期は、`ChronosDefault.conf` か `ChronosConfig=` のファイルに `EnableUploadSync=1` を書くと動きます。Chronos が動いている間、画面を出さない ChFiler.exe が、受け入れ元から `AC\Files\Upload` へコピーします。受け入れ元に置いたファイルはすべて中に入るので、専用のフォルダーを指定してください。
+  * 間隔は `UploadSyncInterval=`（ミリ秒）です。`EnableUploadSyncMirror=1` にすると、受け入れ元に無いファイルを `Upload` から消します。
+  * 設定の変更は、Chronos を起動し直すと反映されます。
+  * 結果と失敗は、`%LOCALAPPDATA%\Chronos\FileManager\` の下の `UploadSync.log` に残ります。
+
+設計は `SourceFiles\ChFiler\APPCONTAINER.md` を参照してください。
 
 ## 開発環境で試す手順
 
@@ -218,7 +247,7 @@ AppContainer の中では既定の Downloads フォルダーを使えません�
 | ウィンドウとタブの復元（B-4） | 異常終了（プロセスの強制終了）の後も復元できる |
 | クリップボード（D-5） | 文字列と画像の、Chronos からのコピーと、Chronos への貼り付けができる。外のアプリ（Chrome）でコピーしたものも貼り付けられる。ドラッグ＆ドロップは止まる（「隔離（意図して止めているもの）」を参照） |
 | リダイレクトの判定（B-3） | 対象の URL を判定して DBLC.exe を呼び出すところまでは動く。その先の既定のブラウザーの起動はできない（「できない」の表の D-1 を参照） |
-| ダウンロード（A-6） | `NativeDownloadPath=` に、`Modify=` で許可したフォルダーを指定した場合 |
+| ダウンロード（A-6） | `NativeDownloadPath=` に、`Modify=` で許可したフォルダーか、AppContainer のプロファイルの中のフォルダー（許可は不要）を指定した場合 |
 | 日本語入力（D-6）、フォント（D-7） | 通常環境と同じように使える |
 | 音声と動画の再生、GPU 描画（D-8） | コーデック（H.264、AAC）入りの CEF で、YouTube の動画を再生できる。標準配布版の CEF には H.264 と AAC が入っていないので、YouTube では「お使いのブラウザーはサポートされていません」になる（AppContainer の影響ではない） |
 | アップロード（A-8） | ファイルを開くダイアログで、`[Access]` で許可したフォルダーのファイルを送れる。ドラッグ＆ドロップでのアップロードは、Chronos 自体が対応していない |
@@ -239,7 +268,7 @@ AppContainer の中では既定の Downloads フォルダーを使えません�
 | プロキシ（C-5） | 手動設定、PAC、認証付きプロキシのどれも使える。プロキシがローカルホストにある場合は、ループバックの例外の登録（C-4）が必要 | 確認済み（同じ PC の Squid。別のホストのプロキシは未確認） |
 | 統合 Windows 認証（C-6） | `enterpriseAuthentication`。付けないと、認証の入力画面が出る | 確認済み（ドメイン環境の Kerberos は未確認） |
 | 社内 CA の証明書を使うサイト（C-8） | 不要。Windows の「信頼されたルート証明機関」に CA を登録しておく（ローカル コンピューター、現在のユーザーのどちらでもよい） | 確認済み |
-| クライアント証明書（C-7） | `sharedUserCertificates` を付け、かつ秘密鍵が TPM（Microsoft Platform Crypto Provider）にある証明書だけ。付けないと、ユーザーの証明書ストアが空に見える。付けても、ソフトウェアの鍵（.p12/.pfx を普通に取り込んだもの。CryptoAPI のプロバイダーと Microsoft Software Key Storage Provider）は、中では鍵をコンテナーのプロファイル（`AC\Microsoft\Crypto\...`）で探すため見つからず、使えない。鍵のフォルダーに `Read=` を足しても変わらない（「技術メモ：クライアント証明書と TPM」を参照） | 調査用 exe で確認。Chronos でのサイトへの接続は未確認 |
+| クライアント証明書（C-7） | `sharedUserCertificates` を付け、かつ秘密鍵が TPM（Microsoft Platform Crypto Provider）にある証明書だけ。付けないと、ユーザーの証明書ストアが空に見える。付けても、ソフトウェアの鍵（.p12/.pfx を普通に取り込んだもの。CryptoAPI のプロバイダーと Microsoft Software Key Storage Provider）は、中では鍵をコンテナーのプロファイル（`AC\Microsoft\Crypto\...`）で探すため見つからず、使えない。鍵のフォルダーに `Read=` を足しても変わらない（「技術メモ：クライアント証明書と TPM」を参照） | 調査用 exe で確認。Chronos でのサイトへの接続は未確認。パッケージの ID を付ければ、ソフトウェアの鍵も Chronos で使えた（「検討メモ：MSIX パッケージにする場合」を参照） |
 
 ### できない
 
@@ -249,12 +278,54 @@ AppContainer の中では既定の Downloads フォルダーを使えません�
 | `NativeDownloadPath=` が無いときのダウンロード（A-7） | 既定の Downloads フォルダーの取得がアクセス拒否になる | ダウンロード先の決め方を変える（今後の対応） |
 | 既定のブラウザーへのリダイレクト（D-1）、URL を `ShellExecute` で開く | 起動したブラウザーも AppContainer に入り、ページを開けない。`ShellExecute` は関連付けが見つからない | 外で動くブローカー（今後の対応） |
 | ダウンロード完了画面の「開く」「フォルダーを開く」（D-2） | 押しても何も起きず、失敗したことも分からない。仮に開けても、開いたアプリは AppContainer に入る | 外で動くファイルマネージャーに任せる（今後の対応） |
-| カメラ（D-9） | `Capabilities=webcam` を付けても、カメラを開く段階でアクセス拒否（`0x80070005`）になる。パッケージの ID を持たない AppContainer には、Windows がカメラを許可しないためと考えられる。マイクも同じ仕組みだが未確認 | パッケージの ID を付ける（スパース パッケージなど）か、外でカメラを扱う |
-| 印刷（D-4） | 印刷のプレビューが表示されず、印刷もできない。AppContainer の中では、プリンターの一覧は取れるが、印刷に使うデバイスコンテキスト（`CreateDC`）がすべてのプリンターで作れない。ドライバーのフォルダーと `HKCU\Printers` は AppContainer から読める ACL なので、ファイルの許可では解決しない。`privateNetworkClientServer`、`enterpriseAuthentication` を足しても変わらなかった | 外で動くブローカーに印刷を依頼する、または PDF に保存して外で印刷する（PDF への保存は AppContainer の中でもできることを確認済み） |
+| カメラ（D-9） | `Capabilities=webcam` を付けても、カメラを開く段階でアクセス拒否（`0x80070005`）になる。パッケージの ID を持たない AppContainer には、Windows がカメラを許可しないためと考えられる。マイクも同じ仕組みだが未確認 | パッケージの ID を付ける（Chronos で、カメラとマイクを使えることを確認済み）か、外でカメラを扱う |
+| 印刷（D-4） | 印刷のプレビューが表示されず、印刷もできない。AppContainer の中では、プリンターの一覧は取れるが、印刷に使うデバイスコンテキスト（`CreateDC`）がすべてのプリンターで作れない。ドライバーのフォルダーと `HKCU\Printers` は AppContainer から読める ACL なので、ファイルの許可では解決しない。`privateNetworkClientServer`、`enterpriseAuthentication` を足しても変わらなかった | 外で動くブローカーに印刷を依頼する、または PDF に保存して外で印刷する（PDF への保存は AppContainer の中でもできることを確認済み）。64 ビットの調査用 exe では、4 台中 2 台で `CreateDC` が成功した（2026-12-24）。32 ビットであることも関係しているが、理由は未調査 |
 | ファイルサーバー（UNC パス、D-11） | 同じ PC の共有で試したところ、一覧、読み取り、書き込みのすべてが error 65（ネットワーク アクセスの拒否）になった。ケイパビリティ（`privateNetworkClientServer`、`enterpriseAuthentication`）や、`Modify=` での共有への許可では変わらなかった。ループバックの除外を付けても、ネットワーク ドライブ（`net use`）に割り当てても同じだった。同じフォルダーをローカルのパスで開くと、`Modify=` を足せば読み書きできた | **現時点では、ファイルサーバーは使えないものとして扱う**（ネットワーク ドライブも同じ）。必要な場合は、外で動くブローカーにファイルの受け渡しを依頼する。ドメインのネットワークにある別のファイルサーバーで使えると分かったら、この扱いを改める |
 | LPAC（`LessPrivileged=1`、G-8） | 起動直後に `0xC0000135`（DLL が見つからない）で終了する | 使わないなら対象外 |
 | Chromium のサンドボックスとの併用 | AppContainer の中ではサンドボックスの初期化で落ちる。そのため `no_sandbox` のまま使う | — |
 | 新しいプロファイルでの初回起動時の `Chronos.conf` の作成（A-5） | 保存先のフォルダーが無い。2 回目の起動で作られる | `InitFunc_Settings` の修正（今後の対応） |
+
+### 通常版、AppContainer 単体、MSIX の比較（2026-12-24）
+
+通常版でできることを基準に、違いが出るものだけを挙げる。「AppContainer 単体」は今のランチャー方式、「MSIX」はスパース パッケージなどでパッケージの ID を付けた AppContainer（「検討メモ：MSIX パッケージにする場合」を参照）。「見込み」と「未確認」は、まだ試していないもの。
+
+MSIX にすると、できるようになること：
+
+| 機能 | AppContainer 単体 | MSIX |
+|---|---|---|
+| クライアント証明書（ソフトウェアの鍵、C-7） | ❌ TPM の鍵だけ | ✅ |
+| カメラ（D-9） | ❌ | ✅ |
+| マイク（D-9） | 未確認 | ✅ |
+
+MSIX にしても、できないこと：
+
+| 機能 | AppContainer 単体 | MSIX | 代わりの方法 |
+|---|---|---|---|
+| 印刷（D-4） | ❌ | ❌ 原因の `CreateDC` の失敗が変わらない | PDF に保存して外で印刷する（単体で確認済み） |
+| ファイルサーバー（UNC パス、D-11） | ❌ | ❌ 同じ PC の共有で確認 | ブローカーなどで受け渡す |
+| 既定のブラウザーへのリダイレクト（D-1） | ❌ | 未確認 | ブローカー |
+| ダウンロード完了画面の「開く」「フォルダーを開く」（D-2） | ❌ | 未確認 | ファイルマネージャーに任せる |
+| 外のアプリからのドラッグ＆ドロップ（D-5） | ❌（この方が望ましい） | 未確認（変わらない見込み） | コピーと貼り付け |
+| 既定の Downloads フォルダーへの保存（A-7） | ❌ | 未確認（変わらない見込み） | `NativeDownloadPath=` と許可を設定する |
+
+設定すれば、できること：
+
+| 機能 | AppContainer 単体 | MSIX |
+|---|---|---|
+| 外のフォルダーの読み書き | ini の `[Access]` | パッケージの SID に許可を付ける（ランチャーなどが必要） |
+| イントラネット（C-2）、統合 Windows 認証（C-6） | ini の `Capabilities=` | マニフェストに書く（動作は未確認） |
+| ローカルホストへの接続（C-4） | 管理者がループバックの例外に登録する | 同じ見込み（SID が違うので登録し直す） |
+| 外の設定ファイル（G-1） | ini の `ChronosConfig=` | 起動時の引数で渡す（仕組みは未作成） |
+
+MSIX にすると、不便になること：
+
+| 項目 | AppContainer 単体 | MSIX |
+|---|---|---|
+| ケイパビリティの変更 | ini を書き換える | マニフェストを変え、署名し直して配る |
+| 配布 | ファイルを置く | 署名と、PC へのパッケージの登録が必要 |
+| 署名の証明書のサブジェクトの変更 | 影響なし | 別のアプリとして扱われ、設定などが引き継がれない |
+
+この表に無い機能は、単体では「できる」の表のとおり確認済みだが、MSIX では TESTING.md の項目をひととおり確かめる必要がある。
 
 ### 隔離（意図して止めているもの）
 
@@ -308,7 +379,7 @@ AppContainer の中では既定の Downloads フォルダーを使えません�
 
 ### 製品として使うための制限
 
-* ランチャーは Chronos を起動するとすぐに終了する（`/ac:wait` を除く）。ブローカー、プロセスの監視、終了時のプロファイルの削除は、まだ無い。
+* ランチャーは Chronos を起動するとすぐに終了する（`/ac:wait` を付けた場合と、ファイルマネージャーが有効な場合を除く）。ファイルマネージャー以外のブローカー、プロセスの監視、終了時のプロファイルの削除は、まだ無い。
 * AppContainer のプロファイルは、起動のたびに作り直さない。前回のキャッシュや Cookie が残る。
 * `ChronosAC.ini` と `/ac:config=` は、ユーザーが書き換えたり指定したりできる。分離の設定を管理者が強制する仕組みは、まだ無い。
 * アクセス許可は、起動のたびにユーザーの権限で付けている。ユーザーが変更できないフォルダー（`C:\Program Files` など）には付けられない。付けられず、すでに許可されてもいない場合は、起動時に警告する。
@@ -445,17 +516,42 @@ TPM に取り込んだ場合に困ること：
 
 ### 検討メモ：MSIX パッケージにする場合（2026-12-21）
 
-今のランチャーの方式では、Chronos は「パッケージの ID」を持たない AppContainer で動く。MSIX にすると、ID を持つ AppContainer アプリになる。以下は仕組みから考えた見込みで、まだ試していない。
+今のランチャーの方式では、Chronos は「パッケージの ID」を持たない AppContainer で動く。MSIX にすると、ID を持つ AppContainer アプリになる。調査用の exe に ID を付けて試した（2026-12-24、「調査用 exe での結果」を参照）。Chronos 本体でも、起動とクライアント証明書を確かめた（「Chronos 本体での結果」を参照）。
 
-#### 直るかもしれないこと
+#### 直ること、直らないこと
 
-| 問題 | パッケージにすると | 根拠と確かさ |
+| 問題 | パッケージにすると | 根拠 |
 |---|---|---|
-| カメラ（D-9） | 直る見込みが高い | カメラの許可は、パッケージのファミリー名ごとに管理されている。ID が無いことが原因だった |
-| クライアント証明書（C-7） | 直るかもしれない（不明） | Microsoft のケイパビリティの一覧は、`sharedUserCertificates` などを「パッケージの ID を持つアプリ向け」としている。UWP 版の旧 Edge は、ユーザーのストアのクライアント証明書を使えた。ただし、ソフトウェアの鍵を探す場所の問題が、ID の有無で変わるかは分からない |
-| 印刷（D-4） | 分からない | 原因（`CreateDC` の失敗）が ID に関係するかは確かめていない |
-| ファイルサーバー（D-11） | おそらく変わらない | UWP アプリでも、ファイル共有はファイル ピッカーなどの決まった API を通す前提。`CreateFile` で開けるようになるかは不明 |
+| カメラとマイク（D-9） | 直る（Chronos で確認） | カメラを開いて、映像を 1 フレーム読めた。カメラの許可はパッケージのファミリー名ごとに管理される |
+| クライアント証明書（C-7） | 直る（調査用 exe と Chronos で確認） | ソフトウェアの鍵（CryptoAPI と CNG）で署名できた。`sharedUserCertificates` は引き続き必要 |
+| 印刷（D-4） | 変わらない（調査用 exe で確認） | `CreateDC` の結果は、ID の有無では変わらず、32 ビットか 64 ビットかで変わった |
+| ファイルサーバー（D-11） | 変わらない（同じ PC の共有で確認） | ID を付けても error 65 のまま。別のホストの共有では未確認 |
 | 既定のブラウザーで開く、他のアプリでファイルを開く | 変わる可能性がある | パッケージのアプリは、OS の仕組み（プロトコルの起動など）で外のアプリを起動できる場合がある |
+
+#### 調査用 exe での結果（2026-12-24）
+
+同じ exe を、AppContainer の外、今の方式（ID なし）、パッケージの ID 付きで動かして比べた。ID 付きは、AppContainer で動くアプリとしてマニフェストに書き（`uap10:TrustLevel="appContainer"`、`uap10:RuntimeBehavior="packagedClassicApp"`）、開発者モードで `Add-AppxPackage -Register` を使って登録した（スパース パッケージではなく、exe をパッケージのフォルダーに置く形）。どちらの AppContainer にも、`sharedUserCertificates`、`webcam`、`privateNetworkClientServer`、`enterpriseAuthentication` を付けた。
+
+| 項目 | 外 | ID なし | ID 付き |
+|---|---|---|---|
+| ソフトウェアの鍵（確認画面を許す呼び出し） | 未測定 | 見つからない（`0x80070002`、CNG だけ測定） | **使える**（CryptoAPI と CNG のテスト用の証明書で署名できた） |
+| ソフトウェアの鍵（`CRYPT_ACQUIRE_SILENT_FLAG` を付けた呼び出し） | 使える | 見つからない（`0x80070002`） | 使えない（`0x80090022`） |
+| TPM の鍵 | 使える | 使える | 使える |
+| カメラ | 使える | アクセス拒否（`0x80070005`） | **使える** |
+| 印刷の `CreateDC`（プリンター 4 台） | 64 ビット：4 台（32 ビットは未測定） | 64 ビット：2 台、32 ビット：0 台 | 64 ビット：2 台、32 ビット：0 台 |
+| UNC パス（同じ PC の共有） | 使える | error 65 | error 65 |
+
+* ID を付けても、`sharedUserCertificates` を外すと、ユーザーの証明書ストアにテスト用の証明書が見えなかった。
+* Chromium は、クライアント証明書の鍵を `CRYPT_ACQUIRE_PREFER_NCRYPT_KEY_FLAG` だけで開く（`net/ssl/ssl_platform_key_win.cc`、main ブランチで確認）。`CRYPT_ACQUIRE_SILENT_FLAG` は付けない。
+
+#### Chronos 本体での結果（2026-12-24）
+
+`R32` の Chronos（CEF 156.0.35）のコピーに、調査用 exe と同じマニフェストを付けて登録し、`ChronosN.exe` を直接起動した（ランチャーは使わない）。
+
+* 起動でき、インターネットのページを表示できた。`ChronosN.exe` のプロセスはすべて AppContainer の中で動き、パッケージの ID も付いていた。
+* `https://sx509.w0.dk/` で証明書の選択画面が出た。ソフトウェアの鍵（CNG）のテスト用の証明書を選ぶと、サイトに証明書の情報が表示された。
+* テスト用のパッケージ（「テスト用のパッケージの作り方」を参照）で、Web ページからカメラとマイクの両方を使えた。Chronos の設定 `EnableMediaAccessPermission` が既定の `0`（禁止）のままだと、Windows の許可に関係なく使えない。`1`（確認画面を出す）に変えて確認した。
+* ほかの機能は、ID 付きの Chronos ではまだ確かめていない。
 
 #### パッケージにする方法
 
@@ -489,9 +585,53 @@ EV か OV かは、MSIX のインストールには関係しない。スパー�
 * 将来、証明書のサブジェクトが変わると（会社名や所在地の表記の変更など）、別のアプリとして扱われる。プロファイルの中のデータ、`[Access]` で付けた許可、カメラの許可などが引き継がれない。同じサブジェクトで更新した証明書なら問題ない。
 * 更新のパッケージも、同じサブジェクトの証明書で署名する必要がある。
 
-#### 確かめ方
+#### 方針とスパース パッケージでの結果（2026-12-24）
 
-スパース パッケージで、調査用の exe（証明書、カメラ、印刷、UNC パス）を ID 付きの AppContainer で動かし、今の方式と比べる。Chronos 本体を作り直さずに、どれが直るかを確かめられる。
+クライアント証明書またはカメラを使えることが必要なため、パッケージの ID を付ける方向で進める。リリースするものは署名するので、パッケージの署名は問題にならない。
+
+スパース パッケージ（`uap10:AllowExternalContent`）でも、Chronos を AppContainer で動かせた。開発者モードで `Add-AppxPackage -Register <マニフェスト> -ExternalLocation <Chronos のフォルダー>` を使い、署名なしで確認した。
+
+| 確認したこと | 結果 |
+|---|---|
+| `TrustLevel="appContainer"` と `RuntimeBehavior="packagedClassicApp"` | 登録でき、Chronos のすべてのプロセスが ID 付きの AppContainer で動いた |
+| `TrustLevel="appContainer"` と `RuntimeBehavior="win32App"` | 登録できない（`win32App` は `mediumIL` 専用） |
+| クライアント証明書（ソフトウェアの鍵）での署名、カメラ | 使えた（調査用 exe） |
+
+`ChronosN.exe` を直接開いた場合の動き：
+
+| exe のサイド バイ サイド マニフェスト | パッケージが登録済み | パッケージが未登録 |
+|---|---|---|
+| `msix` 要素なし（今のまま） | **AppContainer の外で動く** | AppContainer の外で動く |
+| `msix` 要素あり | 起動を拒否される（アクセス拒否） | AppContainer の外で動く |
+
+* `msix` 要素を埋め込むと、直接開いて隔離なしで動くのを防げる。ただし、Chronos が自分の exe を子プロセスとして起動するのも拒否され、「GPU process isn't usable」で落ちる。
+* 子プロセスを、`msix` 要素の無い別の exe にすると動いた（`--browser-subprocess-path` で確認。CEF の設定では `browser_subprocess_path`）。
+* この形にする場合は、Chronos 自身による再起動（E-3）も、`ChronosN.exe` を直接起動する方法では拒否されるはずなので、パッケージのアプリとして起動する方法に変える必要がある（未確認）。子プロセス用の exe は、直接開いてもブラウザーとして動かない専用のものにする。
+
+#### テスト用のパッケージの作り方
+
+`PackageTest\PackageTest.ps1` で、ID を付けた Chronos を今のユーザーに登録できる。`R32` の Chronos を `bin\PackageTest` にコピーして使うので、元のフォルダーは変わらない。署名をしないため、Windows の「開発者モード」をオンにしておく必要がある。テスト専用で、配布には使わない。
+
+```powershell
+.\PackageTest\PackageTest.ps1 Register                          # 登録する（-Source で別のビルドを指定できる）
+.\PackageTest\PackageTest.ps1 Start -Url https://example.com/   # 起動する。スタート メニューの「Chronos (Package Test)」でもよい
+.\PackageTest\PackageTest.ps1 Status                            # 登録の状態、プロファイルの場所などを表示する
+.\PackageTest\PackageTest.ps1 Unregister                        # 登録を解除し、コピーとプロファイルを削除する
+```
+
+* ランチャー（`Chronos.exe`）と `ChronosAC.ini` は使わない。ケイパビリティは `PackageTest\AppxManifest.xml` に書く。
+* 外のフォルダーを使う場合は、登録するときに `-Read`、`-Modify` で指定する（ini の `Read=`、`Modify=` に当たる）。`Unregister` で許可も外れる。例：`Register -Modify C:\work\share`
+* ビルドし直した場合や、マニフェスト、フォルダーの許可を変えた場合は、`Unregister` してから `Register` し直す。設定も初期化される。
+* Chronos の設定は既定値から始まる。カメラとマイクを試す場合は、`Status` で表示されるプロファイルの `AC\Chronos\Chronos.conf` で `EnableMediaAccessPermission=1` にする（Chronos を終了してから変える）。
+* 既存の AppContainer（`Chronos.AppContainer`）とは別のプロファイルになるので、互いの設定に影響しない。
+
+#### 残っている確認
+
+* TESTING.md のほかの項目が、ID 付きでも同じ結果になるか
+* 終了後にプロセスが残らないか（E-4）。テスト用のパッケージで、ウィンドウの無い `ChronosN.exe`（スレッドは 1 つ）が 3 つ残っていたことがある（2026-12-24）。その後 2 回、起動して閉じたときは残らなかった。原因と再現の条件は未調査
+* スパース パッケージを署名して、全ユーザー向けに登録できるか（`Add-AppxPackage -Stage` と `Add-AppxProvisionedPackage`）。`C:\Program Files` にインストールした Chronos で動くか
+* `ChronosN.exe` に `msix` 要素を埋め込んだ場合の、子プロセス用の exe の分離と、再起動の方法
+* 今のランチャーの機能（`[Access]` の許可など）を、パッケージのコンテナーに合わせられるか
 
 ## まだ確かめていないこと
 
